@@ -1,0 +1,102 @@
+/* Display the supplied institution artwork intact in every theme. */
+.institution-logo {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+.brand .brand-symbol,
+.sidebar .brand .brand-symbol,
+.access-header .brand .brand-symbol {
+  width: 48px;
+  height: 54px;
+  padding: 3px;
+  border-radius: 7px;
+  background: #7b1434;
+  border: 1px solid #9b3b57;
+  box-shadow: 0 4px 12px #4c0c251c;
+}
+.brand {
+  font-size: 23px;
+  letter-spacing: 0.2px;
+}
+.brand small {
+  letter-spacing: 1.1px;
+}
+.access-header .brand .brand-symbol {
+  box-shadow:
+    2px 3px 0 #570c25,
+    0 6px 20px #7b143426;
+}
+.institution .institution-icon {
+  padding: 2px;
+  background: #7b1434;
+  border-color: #9b3b57;
+}
+.inline-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  vertical-align: middle;
+}
+.inline-brand .institution-logo {
+  width: 20px;
+  height: 23px;
+  border-radius: 2px;
+}
+.access-preview .access-logo-mark {
+  display: block;
+  width: 25px;
+  height: 28px;
+}
+.access-emblem .access-emblem-face {
+  background: linear-gradient(140deg, #a73b5c, #7b1434 60%, #590c26);
+  border-color: #bf7189;
+  padding: 7px 11px;
+  box-shadow:
+    inset 2px 2px 6px #d28ba555,
+    inset -3px -4px 9px #44071d55,
+    0 0 25px #ab34572b;
+}
+[data-theme='dark'] .access-emblem .access-emblem-face {
+  box-shadow:
+    inset 2px 2px 6px #d28ba555,
+    inset -3px -4px 9px #44071d55,
+    0 0 35px #b6446838;
+}
+.access-emblem-face .institution-logo {
+  transform: translateZ(10px);
+  border-radius: 2px;
+}
+.access-emblem .access-emblem-back {
+  background: #4f0b23;
+  border-color: #8f2e4e;
+}
+.access-emblem .access-emblem-edge {
+  background: linear-gradient(135deg, #bc6a84, #6d102d);
+  border-color: #d08b9f;
+}
+.access-emblem .access-emblem-shine {
+  border-top-color: #edc5d2aa;
+}
+@media (max-width: 420px) {
+  .access-header .brand {
+    font-size: 20px;
+    gap: 8px;
+  }
+  .access-header .brand .brand-symbol {
+    width: 39px;
+    height: 44px;
+  }
+  .access-header .brand small {
+    font-size: 6px;
+    letter-spacing: 0.6px;
+  }
+  .access-header {
+    gap: 12px;
+  }
+  .access-controls {
+    gap: 5px;
+  }
+}
