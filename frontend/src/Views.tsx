@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from 'react';
+import { collegeRequest } from './auth';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   ArrowDownToLine,
   ArrowRight,
@@ -14,7 +15,6 @@ import {
   Mail,
   MapPin,
   Pencil,
-  Plus,
   Search,
   ShieldCheck,
   UserRound,
@@ -33,7 +33,6 @@ import {
   today,
   uid,
   type Attendance,
-  type Role,
   type User,
 } from './domain';
 
@@ -641,7 +640,150 @@ export function ScheduleView() {
   );
 }
 
+type PrincipalInfo = { name: string; email: string; mobile: string; principalId: string };
+
+function PrincipalProfile() {
+  const { toast } = useCampus();
+  const [profile, setProfile] = useState<PrincipalInfo>();
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let active = true;
+    collegeRequest('/principal-profile')
+      .then((data) => {
+        if (active) setProfile(data);
+      })
+      .catch(() => {
+        if (active) setError('Could not load profile.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [retry]);
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!profile || busy) return;
+    const form = new FormData(event.currentTarget);
+    const mobile = String(form.get('mobile')).trim();
+    const principalId = String(form.get('principalId')).trim().toUpperCase();
+    setBusy(true);
+    setError('');
+    try {
+      await collegeRequest('/principal-profile', { mobile, principalId });
+      setProfile({ ...profile, mobile, principalId });
+      setEditing(false);
+      toast('Profile saved.');
+    } catch {
+      setError('Could not save. Check that the Principal ID is unique and try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <Heading title="My profile" eyebrow="PRINCIPAL" text={profile?.name || ''} />
+      <Panel
+        title="Personal information"
+        action={
+          profile &&
+          !editing && (
+            <button className="button secondary compact" onClick={() => setEditing(true)}>
+              <Pencil size={14} />
+              Edit profile
+            </button>
+          )
+        }
+      >
+        {error && (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        )}
+        {!profile ? (
+          error ? (
+            <button
+              className="button secondary"
+              onClick={() => {
+                setError('');
+                setRetry(retry + 1);
+              }}
+            >
+              Retry
+            </button>
+          ) : (
+            <p role="status">Loading profile...</p>
+          )
+        ) : (
+          <form key={String(editing)} className="profile-form" onSubmit={save}>
+            <div className="form-grid">
+              <label className="form-field">
+                Full name
+                <input readOnly value={profile.name} />
+              </label>
+              <label className="form-field">
+                Principal ID
+                <input
+                  name="principalId"
+                  readOnly={!editing}
+                  defaultValue={profile.principalId}
+                  required
+                  pattern="[A-Za-z0-9][A-Za-z0-9_\/\-]{1,39}"
+                  title="Use 2 to 40 letters, numbers, hyphens, underscores or slashes"
+                  maxLength={40}
+                />
+              </label>
+              <label className="form-field">
+                Mobile number
+                <input
+                  name="mobile"
+                  type="tel"
+                  autoComplete="tel"
+                  readOnly={!editing}
+                  defaultValue={profile.mobile}
+                  placeholder={editing ? 'Enter mobile number' : 'Not added'}
+                  pattern="[+]?[0-9]{7,15}"
+                  title="Enter 7 to 15 digits with an optional leading +"
+                />
+              </label>
+              <label className="form-field">
+                Email address
+                <input type="email" readOnly value={profile.email} />
+              </label>
+            </div>
+            {editing && (
+              <div className="form-actions">
+                <button
+                  className="button secondary"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setError('');
+                    setEditing(false);
+                  }}
+                >
+                  Cancel
+                </button>
+                <button className="button primary" disabled={busy}>
+                  <Check size={16} />
+                  {busy ? 'Saving...' : 'Save changes'}
+                </button>
+              </div>
+            )}
+          </form>
+        )}
+      </Panel>
+    </>
+  );
+}
+
 export function ProfileView() {
+  const { user } = useCampus();
+  return user.role === 'admin' ? <PrincipalProfile /> : <AcademicProfile />;
+}
+
+function AcademicProfile() {
   const { user, setStore, toast } = useCampus();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ ...user });
@@ -721,7 +863,7 @@ export function ProfileView() {
           </div>
           <div className="profile-note">
             <ShieldCheck size={18} />
-            <p>Your role is assigned to your demo Gmail account.</p>
+            <p>Your college assigns access to your verified email.</p>
           </div>
         </aside>
         <div>
@@ -757,9 +899,9 @@ export function ProfileView() {
                 {field('Department', 'department')}
                 {field('Phone number (optional)', 'phone', false, 'tel')}
                 <label className="form-field">
-                  Gmail address
+                  Email address
                   <input value={user.email} disabled type="email" />
-                  <small>Managed by your principal.</small>
+                  <small>Verified by Neon Auth.</small>
                 </label>
                 <label className="form-field">
                   Account role
@@ -771,9 +913,13 @@ export function ProfileView() {
                       Semester
                       <select
                         disabled={!editing}
+                        required
                         value={draft.semester}
                         onChange={(e) => setDraft({ ...draft, semester: e.target.value })}
                       >
+                        <option value="" disabled>
+                          Select semester
+                        </option>
                         {Array.from({ length: 8 }, (_, i) => (
                           <option key={i} value={i + 1}>
                             Semester {i + 1}
@@ -1098,288 +1244,6 @@ export function ReportsView() {
           />
         )}
       </Panel>
-    </>
-  );
-}
-
-export function PeopleView() {
-  const { store, setStore, user, toast } = useCampus();
-  const [search, setSearch] = useState('');
-  const [role, setRole] = useState('all');
-  const [modal, setModal] = useState(false);
-  const [error, setError] = useState('');
-  const [draft, setDraft] = useState({
-    name: '',
-    email: '',
-    role: 'student' as Role,
-    department: 'Artificial Intelligence & Data Science',
-    code: '',
-  });
-  if (user.role !== 'admin') return null;
-  const users = store.users.filter(
-    (u) =>
-      (role === 'all' || u.role === role) &&
-      `${u.name} ${u.email} ${u.code}`.toLowerCase().includes(search.toLowerCase()),
-  );
-  function addUser(e: FormEvent) {
-    e.preventDefault();
-    const email = draft.email.trim().toLowerCase();
-    if (!/^[a-z0-9._%+-]+@gmail\.com$/i.test(email)) {
-      setError('Enter a valid Gmail address for the demo account.');
-      return;
-    }
-    if (
-      store.users.some(
-        (u) =>
-          u.email.toLowerCase() === email ||
-          u.code.toUpperCase() === draft.code.trim().toUpperCase(),
-      )
-    ) {
-      setError('This Gmail address or member ID is already registered.');
-      return;
-    }
-    const added: User = {
-      ...draft,
-      name: draft.name.trim(),
-      department: draft.department.trim(),
-      email,
-      code: draft.code.trim().toUpperCase(),
-      id: uid(),
-      active: true,
-      designation:
-        draft.role === 'student'
-          ? ''
-          : draft.role === 'lecturer'
-            ? 'Assistant Professor'
-            : 'Principal',
-      phone: '',
-      semester: '5',
-      section: 'A',
-    };
-    setStore((s) => ({
-      ...s,
-      users: [...s.users, added],
-      audit: [
-        {
-          id: uid(),
-          actor: user.id,
-          action: 'Member added',
-          detail: `${added.name} registered as ${roleLabels[added.role]}.`,
-          date: new Date().toISOString(),
-        },
-        ...s.audit,
-      ],
-    }));
-    setModal(false);
-    toast('Demo account added. You can now sign in with this Gmail.');
-  }
-  function toggleMember(target: User) {
-    if (target.id === user.id) return;
-    if (
-      target.active &&
-      store.requests.some(
-        (r) =>
-          ['Pending', 'Approved'].includes(r.status) &&
-          r.end >= today() &&
-          (r.userId === target.id || r.alternateId === target.id),
-      )
-    ) {
-      toast('Resolve this member’s upcoming leave or coverage before deactivating.');
-      return;
-    }
-    setStore((s) => ({
-      ...s,
-      users: s.users.map((u) => (u.id === target.id ? { ...u, active: !u.active } : u)),
-      audit: [
-        {
-          id: uid(),
-          actor: user.id,
-          action: target.active ? 'Member deactivated' : 'Member activated',
-          detail: target.name,
-          date: new Date().toISOString(),
-        },
-        ...s.audit,
-      ],
-    }));
-    toast(`${target.name} ${target.active ? 'deactivated' : 'activated'}.`);
-  }
-  return (
-    <>
-      <Heading
-        eyebrow="THE PEOPLE BEHIND THE PROGRESS"
-        title="People"
-        text="Manage demo accounts and keep your department connected."
-      >
-        <button
-          className="button primary"
-          onClick={() => {
-            setError('');
-            setDraft({
-              name: '',
-              email: '',
-              role: 'student',
-              department: 'Artificial Intelligence & Data Science',
-              code: '',
-            });
-            setModal(true);
-          }}
-        >
-          <Plus size={17} />
-          Add member
-        </button>
-      </Heading>
-      <Panel
-        title="Campus directory"
-        subtitle={`${store.users.filter((u) => u.active).length} active members`}
-      >
-        <div className="table-toolbar">
-          <div className="input-icon">
-            <Search size={17} />
-            <input
-              aria-label="Search members"
-              placeholder="Search by name, Gmail, or ID…"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </div>
-          <select
-            aria-label="Filter members by role"
-            value={role}
-            onChange={(e) => setRole(e.target.value)}
-          >
-            <option value="all">All roles</option>
-            {(['student', 'lecturer', 'admin'] as Role[]).map((r) => (
-              <option key={r} value={r}>
-                {roleLabels[r]}
-              </option>
-            ))}
-          </select>
-        </div>
-        {users.length ? (
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Member</th>
-                  <th>Role</th>
-                  <th>ID / USN</th>
-                  <th>Status</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {users.map((u) => (
-                  <tr key={u.id}>
-                    <td>
-                      <div className="member-cell">
-                        <span className="avatar small">{initials(u.name)}</span>
-                        <div>
-                          <b>{u.name}</b>
-                          <small className="table-subtext">{u.email}</small>
-                        </div>
-                      </div>
-                    </td>
-                    <td>{roleLabels[u.role]}</td>
-                    <td>{u.code}</td>
-                    <td>
-                      <Status value={u.active ? 'Active' : 'Inactive'} />
-                    </td>
-                    <td>
-                      {u.id === user.id ? (
-                        <span className="muted">You</span>
-                      ) : (
-                        <button className="text-link" onClick={() => toggleMember(u)}>
-                          {u.active ? 'Deactivate' : 'Activate'}
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <Empty title="No members found" text="Try another search or add a new demo member." />
-        )}
-      </Panel>
-      {modal && (
-        <Modal title="Add a campus member" onClose={() => setModal(false)}>
-          <form onSubmit={addUser}>
-            <div className="form-grid">
-              <label className="form-field">
-                Full name
-                <input
-                  required
-                  minLength={2}
-                  maxLength={60}
-                  value={draft.name}
-                  onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                />
-              </label>
-              <label className="form-field">
-                Role
-                <select
-                  value={draft.role}
-                  onChange={(e) => setDraft({ ...draft, role: e.target.value as Role })}
-                >
-                  {(['student', 'lecturer', 'admin'] as Role[]).map((r) => (
-                    <option key={r} value={r}>
-                      {roleLabels[r]}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="form-field full-width">
-                Gmail address
-                <input
-                  required
-                  type="email"
-                  value={draft.email}
-                  onChange={(e) => setDraft({ ...draft, email: e.target.value })}
-                />
-              </label>
-              <label className="form-field">
-                ID / USN
-                <input
-                  required
-                  minLength={2}
-                  maxLength={24}
-                  value={draft.code}
-                  onChange={(e) => setDraft({ ...draft, code: e.target.value })}
-                />
-              </label>
-              <label className="form-field">
-                Department
-                <input
-                  required
-                  minLength={2}
-                  maxLength={100}
-                  value={draft.department}
-                  onChange={(e) => setDraft({ ...draft, department: e.target.value })}
-                />
-              </label>
-            </div>
-            {error && (
-              <p className="form-error" role="alert">
-                {error}
-              </p>
-            )}
-            <p className="field-hint">
-              This creates a local demo account. It does not send an email or create a Google
-              account.
-            </p>
-            <div className="modal-actions">
-              <button type="button" className="button secondary" onClick={() => setModal(false)}>
-                Cancel
-              </button>
-              <button className="button primary">
-                <Plus size={16} />
-                Add member
-              </button>
-            </div>
-          </form>
-        </Modal>
-      )}
     </>
   );
 }

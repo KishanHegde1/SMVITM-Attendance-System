@@ -1,40 +1,51 @@
-# SMVITM — frontend demo
+# SMVITM attendance portal
 
-A responsive React + TypeScript frontend for the AI-Assisted Faculty Attendance and Academic Duty Management project. Includes the requested Student, Lecturer, and Admin workspaces. All application code, dependencies, and build output are kept inside `D:\Mini Project`.
+React, TypeScript, FastAPI and Neon PostgreSQL. Account authentication and college approvals run online. Attendance, timetables, leave requests, reports, directory entries and student and lecturer profile edits remain sample data in this browser, separated by account and role. Use fictional data for those features. The old demo sign-ins no longer grant access.
 
-## Start the website
+## Repository layout
 
-Requires Node.js 20.19+ or 22.12+ and npm.
+- `frontend/` contains React, Vite, TypeScript, npm dependencies, static assets and UI previews. Its optional `.env` is for public settings only.
+- `backend/` contains FastAPI, database setup, authentication, Python tests and the private `.env`.
+- The root `package.json` forwards commands to the frontend. Run `npm run setup` from the root to install its locked dependencies. Run `npm --prefix frontend install <package>` to add a frontend dependency.
+
+## Local setup
+
+Use Node.js 22.12+ and Python 3.11+ from the project root. On a fresh checkout, copy `backend/.env.example` to `backend/.env` without overwriting existing settings. Set `DATABASE_URL` and `NEON_AUTH_URL` for the same Neon branch and database with Neon Auth enabled. Use a TLS connection. Never expose the database URL through Vite. The browser receives only the public Auth endpoint via `/api/auth/config`.
 
 ```powershell
-cd "D:\Mini Project"
-npm install
+npm run setup
+python -m venv backend/.venv
+.\backend\.venv\Scripts\python.exe -m pip install -r backend/requirements.txt
+.\backend\.venv\Scripts\python.exe -m backend.manage init
 npm run dev
 ```
 
-Open the URL printed in the terminal (normally http://localhost:5173). Keep the terminal running. Dependencies are already installed in this copy of the project.
+For subsequent launches, use `npm run dev`. Open http://localhost:5173 and keep the terminal running. The development command starts FastAPI on loopback port 8000 and proxies /api through Vite. Restart after backend edits. For a production build use `npm run build` then start `python -m uvicorn backend.main:app --no-access-log` in the activated virtual environment to serve frontend/dist and the API together. Configure [Neon email verification](https://neon.com/docs/auth/guides/email-verification), [Google OAuth](https://neon.com/docs/auth/guides/setup-oauth), HTTPS and trusted origins for deployment. Use your own Google OAuth credentials in Neon for production.
+
+Principal mobile numbers and IDs are stored in Neon. After pulling changes, run the setup command for database updates (`python -m backend.manage init` with the virtual environment active).
+
+## College access
+
+1. Register with email and password, verify the email and sign in, or use **Continue with Google**. When a new verified user signs in, the app adds a single request to the Principal's list. Verify the email against college records before granting access.
+2. For the first Principal only, a trusted operator with database access runs the following from the project root in a second PowerShell terminal, replacing the placeholder with that Principal's verified email.
 
 ```powershell
-npm run build   # TypeScript checks and production build into dist/
-npm run preview # Serve the production build
-npm test        # Workflow and permission tests
-npm run format # Format application source
+.\backend\.venv\Scripts\python.exe -m backend.manage approve "principal@example.edu" principal
 ```
 
-To view on a phone, put the computer and phone on the same Wi-Fi and use the Network URL printed by `npm run dev`. The system firewall must permit the development server on that private network. The layout is responsive web; a separate native Android/iOS app is not included.
+3. On the waiting screen, select **Check approval** or wait up to 30 seconds. The Principal can now open **Overview → College access requests**, select Student, Lecturer or Database Handler, and approve or deny each account. **People** lists real Neon memberships and invitations. A Principal can add a Database Handler or promote an existing member. Handlers can request additions and removals for students and lecturers. Only the Principal can approve or reject them under Overview. Pending requests leave existing access unchanged. An approved addition preapproves the matching verified login without sending an email. Removal cancels an invitation or disables college access while preserving the Neon account.
+4. Approved users go directly to their own dashboard on subsequent sign-ins. FastAPI checks the signed Neon identity, session, verified email and active membership. Each session expires at the earlier of Neon's expiry or 24 hours from its creation, including across refreshes. Changing the registered email requires new approval. The approval survives logout.
+5. A trusted operator can disable access with `python -m backend.manage disable "user@example.edu"` in the activated environment. Use `approve` with the appropriate role to restore or change access. Only operators with database access can assign the Principal role.
 
-## Demo sign-in
+Neon Auth manages passwords and Google identities. The app keeps membership decisions in `smvitm.members` and first-time requests in `smvitm.access_requests`. Academic features are still local prototypes. Records do not sync between users, so multi-person leave and coverage workflows require a future backend.
 
-Choose the matching role. Its Gmail is filled automatically. No password, Gmail access, email sending, or real Google authentication is involved.
+## Checks
 
-| Role               | Demo Gmail                    | Name         |
-| ------------------ | ----------------------------- | ------------ |
-| Student            | student.campusflow@gmail.com  | Kishan Hegde |
-| Lecturer           | lecturer.campusflow@gmail.com | Sarvesh S R  |
-| Alternate lecturer | rekha.campusflow@gmail.com    | Rekha        |
-| Principal          | admin.campusflow@gmail.com    | Nagaraj Bhat |
-
-The alternate uses the Lecturer role. The sign-in screen offers a shortcut to that account. The Principal workspace handles campus oversight, separate lecturer and student attendance lists, approvals, and member management. The internal role key remains `admin` for compatibility. These email strings are demo identifiers only; the project does not claim ownership of the mailboxes.
+```powershell
+npm test
+.\backend\.venv\Scripts\python.exe -m unittest backend.test_auth
+npm run build
+```
 
 ## Included functionality
 
@@ -48,25 +59,8 @@ The alternate uses the Lecturer role. The sign-in screen offers a shortcut to th
 - Leave, on-duty, permission, and official-visit forms; alternate acceptance/decline; admin approval/rejection/return; requester cancellation while pending.
 - Date validation, overlapping request prevention, timetable conflicts, approved alternate absences, accepted substitute commitments, and a six-session workload limit.
 - In-app notifications and read state, decision audit records, daily/weekly/monthly/semester/annual attendance reports, CSV download, and print-to-PDF via the browser.
-- Admin member creation and activation/deactivation. Active demo accounts can sign in with their registered Gmail and matching role.
+- Principal review of verified email requests and one-time role assignment.
 - Local persistence with a visible warning when browser storage is unavailable.
-
-## Try the complete approval workflow
-
-1. Sign in as **Sarvesh** (Lecturer).
-2. Open **Leave & approvals → New request**. Pick an upcoming **Monday**, add a reason, and nominate **Rekha**. Mondays have two teaching sessions that Rekha can cover.
-3. Sign out and sign in as **Admin**. The request appears, but **Approve** is disabled before alternate acceptance.
-4. Sign in as **Rekha** through the Lecturer role. Open **Alternate assignments**, select the request, and **Accept coverage**.
-5. Sign in as **Admin** and approve. Availability is checked again at this step.
-6. Open that Monday's timetable to see the substitute, and inspect notifications and Reports & insights for the audit trail.
-
-A Friday request for Sarvesh conflicts with Rekha's 09:00 department meeting and is rejected. A decline returns the request; create a corrected request with different dates or an alternate. Requests are full-day demonstrations, with a maximum of 31 days. Approved requests cannot be cancelled through this demo; a production reversal workflow remains for the backend phase.
-
-## Frontend-only boundaries
-
-Everything is sample data in the current browser's localStorage. Browser-local account switching demonstrates the workflow; it is not production authentication or a security boundary. Data does not sync between devices or different browser profiles. Use fictional data only.
-
-Real Gmail/Google login, server-enforced roles, a Rust API, a database, CCTV recognition, college-network verification, push/email delivery, timetable import/editing, native mobile apps, and server-generated PDF reports are **not connected**. Lecturer check-in is a manual-review demonstration. Student camera attendance is a separate browser-only recognition prototype described below. The 75% attendance target and six-session workload limit are illustrative demo values, not institutional policy.
 
 ## Lecturer camera attendance (PC prototype)
 
@@ -79,20 +73,27 @@ Real Gmail/Google login, server-enforced roles, a Rust API, a database, CCTV rec
 
 The scanner design draws on the dark teal panels, fine connection lines, and motion in the [provided Control AI dashboard reference](https://dribbble.com/shots/27388009-AI-Dashboard-Design-for-Control-AI-Policy-Platform). Both light and dark appearances are supported.
 
-`@vladmandic/face-api` supplies the local browser model. `predev` and `prebuild` copy only detection, landmark, and recognition weights from the installed package into `public/models` (about 6.8 MB). The engine is lazy-loaded when registering or scanning. No photos, video, or descriptors are uploaded or stored in localStorage. Only the demo attendance event is persisted. The package license is copied beside the models.
+`@vladmandic/face-api` supplies the local browser model. `predev` and `prebuild` copy only detection, landmark, and recognition weights from the installed package into `frontend/public/models` (about 6.8 MB). The engine is lazy-loaded when registering or scanning. No photos, video, or descriptors are uploaded or stored in localStorage. Only the demo attendance event is persisted. The package license is copied beside the models.
 
 This is not a production identity or liveness check. Photos may fool it; lighting and hardware affect results. A lecturer assigns the demo identity during enrollment, which is not verified by an institution. Production use needs enrollment controls, consent/retention policies, evaluated thresholds, backend authorization, and reviewed attendance decisions. CCTV remains a visibly marked planned source.
 
-PC camera use works on localhost. A phone using the PC's plain HTTP network address can view the UI but cannot normally access its camera: that needs trusted HTTPS. Mobile camera, shared database records, and CCTV integration are deferred to the backend/database phase.
+PC camera use works on localhost. Mobile camera use requires trusted HTTPS.
 
-The UI uses DM Sans and Manrope from Google Fonts with local sans-serif fallbacks; icons and illustrations are rendered locally. No user data is sent to a backend.
+The UI uses DM Sans and Manrope from Google Fonts with local sans-serif fallbacks; icons and illustrations are rendered locally.
 
-## Structure and later integration
+## Project structure
 
 ```text
-src/
+backend/
+  main.py        Session checks and Principal decisions
+  manage.py      Database setup and role administration
+  schema.sql     Membership and approval requests
+frontend/src/
+  auth.ts           Neon Auth client and API calls
+  useAccess.ts      Session checks and sign-out
+  AccessRequests.tsx  Principal access decisions
   App.tsx           Application shell, session, navigation, theme
-  Login.tsx         Demo Gmail/role sign-in
+  Login.tsx         Email registration, verification and Google sign-in
   Dashboard.tsx     Role-specific overview
   Views.tsx         Attendance, timetable, profile, notifications, reports, people
   Requests.tsx      Leave and alternate/approval workflow
@@ -110,27 +111,15 @@ src/
   styles.css       Themes, responsive layout, motion, print styling
 ```
 
-For the backend phase, replace the local store mutations with API services. Suggested endpoint groups: `/auth/google`, `/me`, `/users`, `/attendance`, `/timetable`, `/requests`, `/notifications`, `/reports`, and `/audit`. The backend must verify Google ID tokens, look up institution-assigned roles, authorize every operation, recheck conflicts transactionally, and persist audit entries. Do not trust frontend role choices or localStorage values. No backend or database has been created in this phase.
-
-To start over, clear only this site's browser data (this removes local demo edits and records). The app recreates its sample dataset on the next load.
-
-## Validation
-
-- Production build: TypeScript compilation and Vite bundling.
-- Automated tests: role visibility, schedule scope, alternate acceptance, timetable clashes, inactive/self alternates, leave conflicts, duplicate requests, cancelled approval, reason/date validation, workload date bounds, and CSV safety.
-- Browser review: student/lecturer/admin sign-in, editable profiles and persistence, alternate-to-admin workflow, theme switching, and responsive layouts.
-
 ## Principal workspace update
 
-- Principal: **Nagaraj Bhat**, using `admin.campusflow@gmail.com`. Alternate lecturer: **Rekha**, using `rekha.campusflow@gmail.com`.
 - Lecturer and student attendance have separate lists, totals, identity columns, searches, status filters, and CSV exports.
 - The Principal overview uses charcoal or light panels, blue charts, a dotted background, and a 7/30-day period selector. The global theme switch works across the complete workspace.
-- Existing browser data receives a one-time demo-account migration; attendance, leave requests, and user-created members are preserved.
 - Design reference: https://cdn.dribbble.com/userupload/42573064/file/original-36817b0fc2ad107fab625143dde6049b.png
 
 ## Login and lecturer design update
 
-The login screen uses orange accents, a workspace illustration, role selection, and the existing demo Gmail sign-in. The lecturer workspace uses rounded panels, a campus scene, attendance ring, quick actions, and a date/category-filtered daily agenda. Both include light/dark colors and reduced-motion support. Principal demo profiles migrate to Nagaraj Bhat while saved attendance and requests are retained.
+The login screen uses orange accents, a workspace illustration, email forms and Google sign-in. The lecturer workspace uses rounded panels, a campus scene, attendance ring, quick actions, and a date/category-filtered daily agenda. Both include light/dark colors and reduced-motion support.
 
 Design references:
 
@@ -141,4 +130,14 @@ The login emblem uses CSS 3D layers, floating motion, orbiting rings, and an ani
 
 ## Institution branding
 
-The supplied SMVITM PNG is stored in `public/smvitm-logo.png` and used for the shared login/sidebar brand, animated login emblem, preview card, footer, institution badge, and browser icon. Display names and exported filenames use SMVITM. Existing demo Gmail addresses and browser-storage keys are preserved so saved data and sign-ins continue working.
+The supplied SMVITM PNG is stored in `frontend/public/smvitm-logo.png` and used for the shared login/sidebar brand, animated login emblem, preview card, footer, institution badge, and browser icon. Display names and exported filenames use SMVITM.
+
+## Private configuration
+
+Keep real settings in ignored files. Commit only empty examples. Each developer should use a separate development database connection when available.
+
+- Copy `backend/.env.example` to `backend/.env` once. Set `DATABASE_URL` to the Neon PostgreSQL connection string there. The backend loads it relative to its own directory.
+- For Render, set private variables in the web service's environment settings. Keep them out of Git, Docker images, build arguments, and browser code.
+- The optional `frontend/.env.local` is for public URLs only. Vite allows `VITE_API_URL`. Never prefix a secret with `VITE_`.
+- Keep credentials out of `frontend/public/`, screenshots, logs, source files, and Git commits. Run `git check-ignore -v backend/.env` and check `git status --short` before pushing. Never force-add an ignored secret.
+- If a database password is ever shared or committed, replace it in Neon and update your local and hosted settings.

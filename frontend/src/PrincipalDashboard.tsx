@@ -1,3 +1,5 @@
+import { usePeople, labels } from './People';
+import AccessRequests from './AccessRequests';
 import { useState } from 'react';
 import {
   ArrowDownToLine,
@@ -28,7 +30,7 @@ export default function PrincipalDashboard() {
   const studentSummary = attendanceSummary(students);
   const pending = store.requests.filter((r) => r.status === 'Pending');
   const reviewCount = store.attendance.filter((r) => r.status === 'Review pending').length;
-  const members = store.users.filter((u) => u.active && u.role !== 'admin');
+  const { rows: members, load, state } = usePeople();
   const displayRate = (rate: number | null) => (rate === null ? '—' : `${rate}%`);
   const series = Array.from({ length: Math.min(7, period) }, (_, i) => {
     const slice = dates.slice(
@@ -47,13 +49,13 @@ export default function PrincipalDashboard() {
   const metrics = [
     {
       label: 'Active lecturers',
-      value: members.filter((u) => u.role === 'lecturer').length,
+      value: members.filter((u) => u.status === 'Active' && u.role === 'lecturer').length,
       note: 'Teaching faculty',
       icon: BookOpen,
     },
     {
       label: 'Active students',
-      value: members.filter((u) => u.role === 'student').length,
+      value: members.filter((u) => u.status === 'Active' && u.role === 'student').length,
       note: 'Enrolled members',
       icon: GraduationCap,
     },
@@ -96,7 +98,7 @@ export default function PrincipalDashboard() {
       <div className="page-heading">
         <div>
           <div className="eyebrow muted">
-            PRINCIPAL’S OFFICE <span className="principal-demo">DEMO</span>
+            PRINCIPAL’S OFFICE <span className="principal-demo">SAMPLE METRICS</span>
           </div>
           <h1>
             Your campus, at a glance<span className="heading-dot">.</span>
@@ -119,6 +121,7 @@ export default function PrincipalDashboard() {
         </div>
       </div>
 
+      <AccessRequests onChange={load} />
       <div className="principal-metrics">
         {metrics.map(({ label, value, note, icon: Icon }, i) => (
           <section
@@ -178,7 +181,7 @@ export default function PrincipalDashboard() {
               <b>{displayRate(studentSummary.rate)}</b>
             </div>
             <div>
-              <span>Awaiting review · selected period</span>
+              <span>Awaiting review</span>
               <b>{summary.pending}</b>
             </div>
           </div>
@@ -247,27 +250,25 @@ export default function PrincipalDashboard() {
       <div className="principal-bottom-grid">
         <Panel
           title="Campus members"
-          subtitle="Active lecturers and students · selected period"
+          subtitle="College directory"
           action={<TextLink onClick={() => navigate('people')}>Manage people</TextLink>}
         >
-          {members.length ? (
+          {state !== 'ready' ? (
+            <p>{state === 'loading' ? 'Loading directory...' : 'Directory unavailable'}</p>
+          ) : members.length ? (
             <div className="table-scroll">
               <table>
                 <thead>
                   <tr>
                     <th>Member</th>
                     <th>Role</th>
-                    <th>ID / USN</th>
-                    <th>Attendance</th>
+                    <th>Access</th>
                   </tr>
                 </thead>
                 <tbody>
                   {members.slice(0, 6).map((member) => {
-                    const memberSummary = attendanceSummary(
-                      records.filter((r) => r.userId === member.id),
-                    );
                     return (
-                      <tr key={member.id}>
+                      <tr key={member.email}>
                         <td>
                           <div className="member-cell">
                             <span
@@ -277,15 +278,12 @@ export default function PrincipalDashboard() {
                             </span>
                             <div>
                               <b>{member.name}</b>
-                              <small className="table-subtext">{member.department}</small>
+                              <small className="table-subtext">{member.email}</small>
                             </div>
                           </div>
                         </td>
-                        <td>{member.role === 'lecturer' ? 'Lecturer' : 'Student'}</td>
-                        <td>{member.code}</td>
-                        <td>
-                          <span className="principal-rate">{displayRate(memberSummary.rate)}</span>
-                        </td>
+                        <td>{labels[member.role]}</td>
+                        <td>{member.status}</td>
                       </tr>
                     );
                   })}
@@ -328,7 +326,7 @@ export default function PrincipalDashboard() {
             </span>
             <ArrowUpRight size={17} />
           </button>
-          <small>Frontend demo · changes stay in this browser</small>
+          <small>Academic demo · changes stay in this browser</small>
         </section>
       </div>
     </div>

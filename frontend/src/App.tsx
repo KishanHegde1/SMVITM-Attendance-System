@@ -23,19 +23,15 @@ import { Brand, InstitutionLogo, Modal } from './components';
 import { CampusContext } from './context';
 import { initials, permissions, roleLabels, type Page } from './domain';
 import { loadStore, readPreference, saveStore, writePreference } from './storage';
+import { HandlerHome, PeopleView } from './People';
 import Login from './Login';
+import { useAccess } from './useAccess';
+import type { Member } from './auth';
 import Dashboard from './Dashboard';
 import PrincipalDashboard from './PrincipalDashboard';
 import LecturerDashboard from './LecturerDashboard';
 import './principal.css';
-import {
-  AttendanceView,
-  ScheduleView,
-  ProfileView,
-  NotificationsView,
-  ReportsView,
-  PeopleView,
-} from './Views';
+import { AttendanceView, ScheduleView, ProfileView, NotificationsView, ReportsView } from './Views';
 import RequestsView from './Requests';
 import AttendanceScanner from './AttendanceScanner';
 
@@ -52,28 +48,71 @@ const nav = [
 ] as const;
 
 export default function App() {
-  const [store, setStore] = useState(loadStore);
-  const [session, setSession] = useState(() => readPreference('campusflow-session', ''));
-  const [page, setPage] = useState<Page>('dashboard');
   const [theme, setTheme] = useState(() =>
     readPreference(
       'campusflow-theme',
       matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
     ),
   );
+  const session = useAccess();
+  const { access, logout } = session;
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    writePreference('campusflow-theme', theme);
+  }, [theme]);
+  const toggleTheme = () => setTheme((t) => (t === 'light' ? 'dark' : 'light'));
+  if (access.kind !== 'approved')
+    return (
+      <Login
+        key={access.kind === 'login' ? 'login-' + (access.message ?? '') : access.kind}
+        session={session}
+        theme={theme}
+        toggleTheme={toggleTheme}
+      />
+    );
+  if (access.member.role === 'handler')
+    return (
+      <HandlerHome
+        key={access.member.id}
+        name={access.member.name}
+        logout={() => void logout()}
+        theme={theme}
+        toggleTheme={toggleTheme}
+      />
+    );
+  return (
+    <Workspace
+      key={access.member.id + access.member.role}
+      identity={access.member}
+      logout={() => void logout()}
+      theme={theme}
+      toggleTheme={toggleTheme}
+    />
+  );
+}
+
+function Workspace({
+  identity,
+  logout,
+  theme,
+  toggleTheme,
+}: {
+  identity: Member;
+  logout: () => void;
+  theme: string;
+  toggleTheme: () => void;
+}) {
+  const [store, setStore] = useState(() => loadStore(identity));
+  const [page, setPage] = useState<Page>('dashboard');
   const [menu, setMenu] = useState(false);
   const [notice, setNotice] = useState('');
   const [storageError, setStorageError] = useState(false);
   const [search, setSearch] = useState<string | null>(null);
   const [help, setHelp] = useState(false);
-  const user = store.users.find((u) => u.id === session && u.active);
+  const user = store.users.find((u) => u.id === identity.role)!;
   useEffect(() => {
-    setStorageError(!saveStore(store));
-  }, [store]);
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    writePreference('campusflow-theme', theme);
-  }, [theme]);
+    setStorageError(!saveStore(store, identity));
+  }, [store, identity]);
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(''), 4500);
@@ -86,20 +125,6 @@ export default function App() {
     window.addEventListener('keydown', escape);
     return () => window.removeEventListener('keydown', escape);
   }, []);
-  const toggleTheme = () => setTheme((t) => (t === 'light' ? 'dark' : 'light'));
-  function login(id: string) {
-    setSession(id);
-    writePreference('campusflow-session', id);
-    setPage('dashboard');
-  }
-  function logout() {
-    setSession('');
-    setNotice('');
-    setHelp(false);
-    writePreference('campusflow-session', '');
-    setMenu(false);
-    setSearch(null);
-  }
   function navigate(next: Page) {
     if (user && permissions[user.role].includes(next)) {
       setPage(next);
@@ -108,8 +133,6 @@ export default function App() {
       window.scrollTo({ top: 0, behavior: 'instant' });
     }
   }
-  if (!user)
-    return <Login users={store.users} onLogin={login} theme={theme} toggleTheme={toggleTheme} />;
   const unread = store.notices.filter((n) => n.userId === user.id && !n.read).length;
   const allowedNav = nav.filter((n) => permissions[user.role].includes(n.id));
   const activePage = permissions[user.role].includes(page) ? page : 'dashboard';
@@ -287,7 +310,7 @@ export default function App() {
             ) : activePage === 'reports' ? (
               <ReportsView />
             ) : activePage === 'people' ? (
-              <PeopleView />
+              <PeopleView principal />
             ) : activePage === 'notifications' ? (
               <NotificationsView />
             ) : (
@@ -301,7 +324,7 @@ export default function App() {
                 <span className="footer-dot">·</span> A better academic everyday.
               </span>
               <span>
-                <span className="live-dot" /> Demo workspace · Browser saved
+                <span className="live-dot" /> Sample academic records · Browser saved
               </span>
             </footer>
           </main>
@@ -347,8 +370,8 @@ export default function App() {
           <Modal title="Make the most of SMVITM" onClose={() => setHelp(false)}>
             <div className="guide-content">
               <p>
-                This is your interactive frontend demo. All records are sample data stored in this
-                browser.
+                Your sign-in and college access are managed online. Academic records are samples
+                saved in this browser.
               </p>
               <ol>
                 <li>
@@ -358,17 +381,14 @@ export default function App() {
                   <b>Make it yours.</b> Open your profile in the top right to update your details.
                 </li>
                 <li>
-                  <b>Try every role.</b> Sign out and choose Student, Lecturer, or Principal.
-                </li>
-                <li>
-                  <b>Test approvals.</b> As Sarvesh, request leave on a Monday. Sign in as Rekha to
-                  accept coverage, then Principal to approve.
+                  <b>College access.</b> Your college assigns your role. Principals can review new
+                  accounts on Overview.
                 </li>
               </ol>
               <p>
                 Lecturer check-in uses a manual review demo. Take attendance includes local,
-                session-only face enrollment and matching. CCTV, Google authentication, and live
-                notifications are not connected.
+                session-only face enrollment and matching. CCTV and live notifications are not
+                connected.
               </p>
             </div>
             <button className="button primary" onClick={() => setHelp(false)}>

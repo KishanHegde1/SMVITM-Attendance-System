@@ -332,38 +332,6 @@
   font-size: 12px;
   margin-top: 9px;
 }
-.access-roles {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 9px;
-  margin: 27px 0 24px;
-}
-.access-roles button {
-  position: relative;
-  border: 1px solid var(--access-line);
-  border-radius: 10px;
-  background: transparent;
-  color: var(--access-muted);
-  padding: 17px 5px 13px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  font-size: 11px;
-}
-.access-roles button:hover {
-  border-color: var(--access-accent);
-}
-.access-roles button.selected {
-  border-color: var(--access-accent);
-  color: var(--access-accent);
-  background: var(--access-soft);
-}
-.access-role-check {
-  position: absolute;
-  right: 7px;
-  top: 7px;
-}
 .access-field {
   display: block;
   font-size: 11px;
@@ -419,32 +387,6 @@
   transform: translateY(-2px);
   background: #ac3010;
   box-shadow: 0 8px 26px #e84b2030;
-}
-.access-demo {
-  padding: 18px 0;
-  margin-top: 20px;
-  border-top: 1px solid var(--access-line);
-  border-bottom: 1px solid var(--access-line);
-}
-.access-demo > span {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 11px;
-  color: var(--access-text);
-}
-.access-demo > span svg {
-  color: var(--access-accent);
-}
-.access-demo p {
-  margin-top: 7px;
-  font-size: 10px;
-  color: var(--access-muted);
-}
-.access-demo button {
-  font-size: 10px;
-  margin-top: 12px;
-  text-align: left;
 }
 .access-footnote {
   display: flex;
@@ -569,9 +511,7 @@
   .access-form-panel h2 {
     font-size: 29px;
   }
-  .access-roles {
-    gap: 6px;
-  }
+
   .access-email input {
     font-size: 11px;
   }
@@ -815,5 +755,146 @@
   }
   .access-emblem-orbit.orbit-b {
     transform: rotateX(40deg) rotateY(60deg);
+  }
+}
+
+.access-form-panel {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.access-form-panel .access-emblem {
+  margin-bottom: 8px;
+}
+.access-form-panel .access-field {
+  margin: 16px 0 7px;
+  font-size: 12px;
+}
+.access-form-intro,
+.access-message {
+  line-height: 1.6;
+  font-size: 13px;
+}
+#login-password {
+  padding-right: 46px;
+}
+.access-show {
+  position: absolute;
+  right: 5px;
+  display: grid;
+  place-items: center;
+  min-width: 40px;
+  min-height: 40px;
+  color: var(--access-muted);
+  background: transparent;
+  border: 0;
+}
+.access-google,
+.access-divider {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  font-size: 13px;
+}
+.access-google {
+  background: var(--access-panel);
+  color: var(--access-text);
+  font-weight: 600;
+  border: 1px solid var(--access-line);
+  border-radius: 9px;
+  min-height: 46px;
+  width: 100%;
+}
+.access-google:hover {
+  background: var(--access-soft);
+  border-color: var(--access-muted);
+}
+.access-divider {
+  margin: 12px 0;
+  color: var(--access-muted);
+  font-size: 11px;
+}
+.access-divider:before,
+.access-divider:after {
+  content: '';
+  height: 1px;
+  background: var(--access-line);
+  flex: 1;
+}
+.access-switch {
+  text-align: center;
+  font-size: 13px;
+  color: var(--access-muted);
+  margin-top: 14px;
+}
+.access-switch button {
+  border: none;
+  background: transparent;
+  font-weight: 700;
+  color: var(--access-accent);
+  padding: 6px 3px;
+}
+.access-switch button:hover {
+  text-decoration: underline;
+}
+.access-message {
+  background: var(--access-soft);
+  color: var(--access-text);
+  border-radius: 8px;
+  margin-top: 12px;
+  padding: 12px;
+}
+.access-footnote {
+  font-size: 11px;
+  justify-content: center;
+  margin-top: 12px;
+  line-height: 1.45;
+}
+.approval-panel {
+  margin-bottom: 20px;
+  font-size: 13px;
+}
+.approval-panel .panel-heading,
+.approval-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.approval-row {
+  align-items: center;
+  border-top: 1px solid var(--line);
+  padding: 14px 0;
+}
+.approval-row > div {
+  flex: 1 1 185px;
+  overflow-wrap: anywhere;
+}
+.approval-row select {
+  width: auto;
+  min-height: 38px;
+  border-radius: 8px;
+  padding: 6px 10px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+@media (max-width: 800px) {
+  .access-story {
+    display: none;
+  }
+  .access-page .access-email input {
+    font-size: 16px;
+  }
+  .access-form-panel .access-emblem {
+    margin-top: -12px;
+    margin-bottom: 0;
+    scale: 0.86;
+    transform-origin: left center;
+  }
+  .access-form-panel .access-form-kicker {
+    display: none;
+  }
+  .approval-row > div {
+    flex-basis: 100%;
   }
 }

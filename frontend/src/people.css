@@ -1,0 +1,66 @@
+.handler-home {
+  max-width: 1160px;
+  margin: auto;
+  padding: clamp(16px, 4vw, 46px);
+}
+.handler-home > header,
+.directory-actions,
+.directory-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.handler-home > header {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 20px;
+  margin-bottom: 36px;
+}
+.directory-row,
+.directory-form,
+.handler-home > header {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.directory-row {
+  padding: 18px 0;
+  border-top: 1px solid var(--line);
+}
+.directory-row > div:first-child {
+  flex: 1 1 220px;
+}
+.directory-row .muted {
+  margin-top: 5px;
+  font-size: 13px;
+}
+.directory-row .directory-actions {
+  margin-left: auto;
+}
+.directory-form {
+  display: grid;
+  gap: 18px;
+}
+.directory .eyebrow {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+}
+.directory [role='status'] {
+  margin: 14px 0;
+  font-size: 14px;
+}
+@media (max-width: 650px) {
+  .directory-row > div:first-child {
+    flex-basis: 100%;
+  }
+  .directory-row .directory-actions {
+    margin-left: 0;
+  }
+  .handler-home header span {
+    overflow-wrap: anywhere;
+  }
+  .directory-actions > span {
+    flex: 1;
+  }
+}
