@@ -7,6 +7,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("init")
+    actions.add_parser("purge-expired-faces")
     approve = actions.add_parser("approve")
     approve.add_argument("email")
     approve.add_argument("role", choices=["student", "lecturer", "principal"])
@@ -15,7 +16,11 @@ def main():
     with connect() as db:
         if args.action == "init":
             db.execute((ROOT / "schema.sql").read_text(encoding="utf-8-sig"))
-            print("College access table ready.")
+            print("College and academic tables ready.")
+            return
+        if args.action == "purge-expired-faces":
+            result = db.execute("DELETE FROM smvitm.student_face_templates WHERE expires_at<=now()")
+            print(f"Deleted {result.rowcount} expired templates.")
             return
         email = args.email.strip().lower()
         if args.action == "disable":

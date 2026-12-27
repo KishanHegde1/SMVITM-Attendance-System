@@ -1,10 +1,10 @@
 import { createContext, useContext } from 'react';
-import type { Dispatch, SetStateAction } from 'react';
 import type { Page, Store, User } from './domain';
 export interface CampusContextValue {
   store: Store;
   user: User;
-  setStore: Dispatch<SetStateAction<Store>>;
+  commit: (path: string, body: unknown) => Promise<boolean>;
+  refresh: () => Promise<void>;
   navigate: (page: Page) => void;
   toast: (message: string) => void;
 }

@@ -205,7 +205,7 @@ export default function Login({
             <div className="access-scan-chip">
               <ScanFace size={24} />
               <span>
-                Presence, in focus<small>Camera attendance demo</small>
+                Presence, in focus<small>Student attendance</small>
               </span>
               <span className="access-chip-dot" />
             </div>

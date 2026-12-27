@@ -44,3 +44,58 @@ REVOKE ALL ON smvitm.role_requests FROM PUBLIC;
 
 ALTER TABLE smvitm.role_requests ADD COLUMN IF NOT EXISTS action text NOT NULL DEFAULT 'add'
     CHECK (action IN ('add','remove'));
+
+CREATE TABLE IF NOT EXISTS smvitm.profiles (
+    member uuid PRIMARY KEY REFERENCES smvitm.members ON DELETE CASCADE,
+    data jsonb NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS profile_code ON smvitm.profiles (upper(data->>'code'))
+    WHERE data->>'code' <> '';
+CREATE TABLE IF NOT EXISTS smvitm.classes (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    faculty uuid NOT NULL REFERENCES smvitm.members,
+    subject text NOT NULL, code text NOT NULL, room text NOT NULL,
+    kind text NOT NULL CHECK(kind IN ('Lecture','Laboratory')),
+    days integer[] NOT NULL, starts time NOT NULL, ends time NOT NULL CHECK(ends>starts),
+    active boolean NOT NULL DEFAULT true
+);
+CREATE TABLE IF NOT EXISTS smvitm.enrollments (
+    class_id uuid REFERENCES smvitm.classes ON DELETE CASCADE,
+    student uuid REFERENCES smvitm.members ON DELETE CASCADE,
+    PRIMARY KEY(class_id,student)
+);
+CREATE TABLE IF NOT EXISTS smvitm.student_face_templates (
+    student uuid PRIMARY KEY REFERENCES smvitm.members ON DELETE CASCADE,
+    encrypted_samples bytea NOT NULL,
+    enrolled_by uuid NOT NULL REFERENCES smvitm.members,
+    consent_at timestamptz NOT NULL DEFAULT now(),
+    expires_at timestamptz NOT NULL DEFAULT now()+interval '180 days'
+);
+CREATE TABLE IF NOT EXISTS smvitm.student_attendance (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    student uuid NOT NULL REFERENCES smvitm.members,
+    class_id uuid NOT NULL REFERENCES smvitm.classes,
+    marked_by uuid NOT NULL REFERENCES smvitm.members,
+    day date NOT NULL DEFAULT (now() AT TIME ZONE 'Asia/Kolkata')::date,
+    recorded_at timestamptz NOT NULL DEFAULT now(),
+    status text NOT NULL CHECK(status IN ('Present','Absent','Late','On duty','Review pending')),
+    method text NOT NULL CHECK(method IN ('face','manual')),
+    UNIQUE(student,class_id,day)
+);
+CREATE TABLE IF NOT EXISTS smvitm.leave_requests (
+    id uuid PRIMARY KEY, requester uuid NOT NULL REFERENCES smvitm.members,
+    alternate uuid NOT NULL REFERENCES smvitm.members CHECK(alternate<>requester),
+    data jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS smvitm.notifications (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), recipient uuid REFERENCES smvitm.members ON DELETE CASCADE,
+    title text NOT NULL, detail text NOT NULL, page text NOT NULL,
+    seen boolean DEFAULT false, created_at timestamptz DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS smvitm.academic_audit (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), actor uuid NOT NULL,
+    action text NOT NULL, detail text NOT NULL, created_at timestamptz DEFAULT now()
+);
+REVOKE ALL ON smvitm.profiles, smvitm.classes, smvitm.enrollments,
+    smvitm.student_face_templates, smvitm.student_attendance, smvitm.leave_requests,
+    smvitm.notifications, smvitm.academic_audit FROM PUBLIC;

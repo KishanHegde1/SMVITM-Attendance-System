@@ -23,6 +23,8 @@ export interface User {
   active: boolean;
 }
 export interface Duty {
+  students?: string[];
+  substitute?: string | null;
   id: string;
   title: string;
   code: string;
@@ -34,6 +36,8 @@ export interface Duty {
   days: number[];
 }
 export interface Attendance {
+  classId?: string;
+  method?: 'face' | 'manual';
   id: string;
   userId: string;
   date: string;
@@ -72,6 +76,7 @@ export interface Audit {
 }
 export interface Store {
   version: 1;
+  templates?: string[];
   demoRevision?: number;
   users: User[];
   attendance: Attendance[];

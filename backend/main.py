@@ -11,6 +11,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from jwt.exceptions import PyJWKClientConnectionError
 
+from . import academic
 from .settings import AUTH_URL, ORIGIN, ROOT, connect
 
 app = FastAPI(title="SMVITM")
@@ -360,6 +361,9 @@ def update_principal(details: PrincipalDetails, member=Depends(principal)):
 def me(member=Depends(require_member)):
     return member
 
+
+app.dependency_overrides[academic.actor] = require_member
+app.include_router(academic.router)
 
 dist = ROOT.parent / "frontend" / "dist"
 if dist.is_dir():

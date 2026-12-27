@@ -1,6 +1,6 @@
 # SMVITM attendance portal
 
-React, TypeScript, FastAPI and Neon PostgreSQL. Account authentication and college approvals run online. Attendance, timetables, leave requests, reports, directory entries and student and lecturer profile edits remain sample data in this browser, separated by account and role. Use fictional data for those features. The old demo sign-ins no longer grant access.
+React, TypeScript, FastAPI and Neon PostgreSQL. Academic data is shared across approved accounts. Old browser demo records are ignored. Lecturer self-attendance remains disabled.
 
 ## Repository layout
 
@@ -37,49 +37,39 @@ Principal mobile numbers and IDs are stored in Neon. After pulling changes, run 
 4. Approved users go directly to their own dashboard on subsequent sign-ins. FastAPI checks the signed Neon identity, session, verified email and active membership. Each session expires at the earlier of Neon's expiry or 24 hours from its creation, including across refreshes. Changing the registered email requires new approval. The approval survives logout.
 5. A trusted operator can disable access with `python -m backend.manage disable "user@example.edu"` in the activated environment. Use `approve` with the appropriate role to restore or change access. Only operators with database access can assign the Principal role.
 
-Neon Auth manages passwords and Google identities. The app keeps membership decisions in `smvitm.members` and first-time requests in `smvitm.access_requests`. Academic features are still local prototypes. Records do not sync between users, so multi-person leave and coverage workflows require a future backend.
+Neon Auth manages passwords and Google identities. The app keeps membership decisions in `smvitm.members` and first-time requests in `smvitm.access_requests`.
 
 ## Checks
 
 ```powershell
 npm test
-.\backend\.venv\Scripts\python.exe -m unittest backend.test_auth
+.\backend\.venv\Scripts\python.exe -m unittest backend.test_auth backend.test_academic
 npm run build
 ```
 
-## Included functionality
+## Academic setup
 
-- Role-specific login, navigation, dashboards, sign-out, and session restoration.
-- Top-right profile with personalized welcome, editable name and academic details.
-- Student name, USN, department, semester, section, optional phone; staff ID and designation for lecturers/admins.
-- Light/dark themes that remember the preference; system theme used initially.
-- Mobile layout and navigation, reduced-motion support, keyboard focus styles, accessible form labels, native modal focus trapping, empty/error states.
-- Attendance history, search, status filters, CSV export, duplicate-protected lecturer check-in/check-out, and reasoned admin review.
-- Recurring demo timetable with date and activity filters, teaching/lab/meeting/Happy Hour/admin duty categories, and approved alternate assignments.
-- Leave, on-duty, permission, and official-visit forms; alternate acceptance/decline; admin approval/rejection/return; requester cancellation while pending.
-- Date validation, overlapping request prevention, timetable conflicts, approved alternate absences, accepted substitute commitments, and a six-session workload limit.
-- In-app notifications and read state, decision audit records, daily/weekly/monthly/semester/annual attendance reports, CSV download, and print-to-PDF via the browser.
-- Principal review of verified email requests and one-time role assignment.
-- Local persistence with a visible warning when browser storage is unavailable.
+Run the database initialization above on the intended Neon branch before starting the upgraded app. The academic tables reference approved memberships. Use the same private FACE_TEMPLATE_KEY on every backend instance. Generate a fresh key once using the activated Python environment, then save the output privately in backend/.env or the deployment secret manager.
 
-## Lecturer camera attendance (PC prototype)
+    python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 
-1. Open the site on your PC at `http://localhost:5173` or `http://127.0.0.1:5173` in Chrome or Edge.
-2. Sign in as **Lecturer** and choose **Take attendance** from the dashboard, sidebar, or Attendance page. Allow camera access when the browser requests it. Audio is never requested.
-3. Select a teaching session and a registered demo student. With the participant's permission, check the consent box and choose **Register face for this session**. Exactly one face must be visible. Three samples are captured.
-4. Choose **Start face scan**. A stable match across three checks shows **Student present**, adds one daily demo attendance record, and updates the student's notifications and admin audit trail.
-5. Use **Scan next student** to continue. Repeated matches do not duplicate today's record. Unknown, ambiguous, or multiple faces never create attendance records. Existing conflicting attendance requires admin review.
-6. **Stop camera** releases the webcam. Switching away from the page, signing out, or hiding the browser tab also stops it. Templates are held only in memory and are discarded when leaving this screen or refreshing. Register again when you return.
+Never commit the key. Keep a protected backup separate from the database. Changing or losing it makes existing templates unreadable. Matching and registration fail closed if the key is unavailable. Manual attendance works independently.
 
-The scanner design draws on the dark teal panels, fine connection lines, and motion in the [provided Control AI dashboard reference](https://dribbble.com/shots/27388009-AI-Dashboard-Design-for-Control-AI-Policy-Platform). Both light and dark appearances are supported.
+1. Approve verified student and lecturer accounts. Members can fill out their profiles. Names and academic codes are self-reported, so check them against college records.
+2. In the Principal timetable, open Manage classes and student enrollment. Choose a subject, room, lecturer, days, time and enrolled students. Archive and recreate a class to change the roster. Old attendance is preserved.
+3. Lecturers open Take attendance and select their class. Manual and camera marks use the scheduled weekday in India and allow one record per student and class per day. The server does not enforce the exact time of day. Unmarked students are not automatically absent. The Principal can correct existing marks with a reason.
+4. The assigned alternate accepts or declines leave coverage before Principal approval. Approved coverage transfers attendance rights for the relevant dates. Dashboards, notifications, reports and exports use server records. Open pages refresh about every 20 seconds.
+5. For integration tests set SMVITM_TEST_DB only to an empty disposable PostgreSQL database. Tests create fictional identities, apply the schema twice and leave test records in that database.
 
-`@vladmandic/face-api` supplies the local browser model. `predev` and `prebuild` copy only detection, landmark, and recognition weights from the installed package into `frontend/public/models` (about 6.8 MB). The engine is lazy-loaded when registering or scanning. No photos, video, or descriptors are uploaded or stored in localStorage. Only the demo attendance event is persisted. The package license is copied beside the models.
+## Supervised student face attendance
 
-This is not a production identity or liveness check. Photos may fool it; lighting and hardware affect results. A lecturer assigns the demo identity during enrollment, which is not verified by an institution. Production use needs enrollment controls, consent/retention policies, evaluated thresholds, backend authorization, and reviewed attendance decisions. CCTV remains a visibly marked planned source.
+Use HTTPS or localhost and choose a camera recognized by the browser. External cameras require a capture device or virtual camera. Direct RTSP ingestion is unsupported. Use only consenting participants. Offer manual attendance without face enrollment.
 
-PC camera use works on localhost. Mobile camera use requires trusted HTTPS.
+The lecturer confirms consent and captures three samples. Browser detection sends numerical descriptors to FastAPI for matching. No photos or video are stored. Enrollment encrypts the samples with Fernet and records the enrolling lecturer, consent time and expiry. Matching uses the selected roster, requires three consistent matches and rejects ambiguous results. A match records attendance and notifies the student. Students can delete their template from Profile. Templates expire after 180 days. Schedule the following operator command daily to remove expired ciphertext even when no one enrolls or signs in.
 
-The UI uses DM Sans and Manrope from Google Fonts with local sans-serif fallbacks; icons and illustrations are rendered locally.
+    python -m backend.manage purge-expired-faces
+
+Expiry disables matching immediately. Review backup retention separately. This implementation trusts the lecturer and browser for capture and consent. It cannot detect replayed descriptors or photos. Validate accuracy, identity checks, retention and consent procedures before using real student data.
 
 ## Project structure
 
@@ -87,7 +77,8 @@ The UI uses DM Sans and Manrope from Google Fonts with local sans-serif fallback
 backend/
   main.py        Session checks and Principal decisions
   manage.py      Database setup and role administration
-  schema.sql     Membership and approval requests
+  schema.sql     Membership, academic and face template tables
+  academic.py    Academic APIs, authorization, matching and notifications
 frontend/src/
   auth.ts           Neon Auth client and API calls
   useAccess.ts      Session checks and sign-out
@@ -105,7 +96,7 @@ frontend/src/
   scanner.css       Reference-inspired scanner panels and animation
   domain.ts         Data types, demo seed, schedule and workflow rules, CSV utility
   domain.test.ts    Meaningful permission and workflow tests
-  storage.ts        Browser persistence boundary
+  storage.ts        Browser preferences and legacy fixture migration
   context.ts       Shared frontend data and navigation
   components.tsx   Reusable brand, panel, badges, dialogs, empty states
   styles.css       Themes, responsive layout, motion, print styling
@@ -113,13 +104,13 @@ frontend/src/
 
 ## Principal workspace update
 
-- Lecturer and student attendance have separate lists, totals, identity columns, searches, status filters, and CSV exports.
+- Student attendance has search, filters and CSV exports. Lecturer attendance displays a coming-soon notice.
 - The Principal overview uses charcoal or light panels, blue charts, a dotted background, and a 7/30-day period selector. The global theme switch works across the complete workspace.
 - Design reference: https://cdn.dribbble.com/userupload/42573064/file/original-36817b0fc2ad107fab625143dde6049b.png
 
 ## Login and lecturer design update
 
-The login screen uses orange accents, a workspace illustration, email forms and Google sign-in. The lecturer workspace uses rounded panels, a campus scene, attendance ring, quick actions, and a date/category-filtered daily agenda. Both include light/dark colors and reduced-motion support.
+The login screen uses orange accents, a workspace illustration, email forms and Google sign-in. The lecturer workspace uses rounded panels, a campus scene, quick actions, and a date/category-filtered daily agenda. Both include light/dark colors and reduced-motion support.
 
 Design references:
 

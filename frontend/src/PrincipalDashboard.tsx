@@ -22,14 +22,12 @@ export default function PrincipalDashboard() {
   const [period, setPeriod] = useState(30);
   const dates = recentDates(today(), period);
   const inPeriod = (date: string) => date >= dates[0] && date <= today();
-  const lecturers = recordsForRole(store, 'lecturer').filter((r) => inPeriod(r.date));
   const students = recordsForRole(store, 'student').filter((r) => inPeriod(r.date));
-  const records = [...lecturers, ...students];
-  const summary = attendanceSummary(records);
-  const lectureSummary = attendanceSummary(lecturers);
-  const studentSummary = attendanceSummary(students);
+  const summary = attendanceSummary(students);
   const pending = store.requests.filter((r) => r.status === 'Pending');
-  const reviewCount = store.attendance.filter((r) => r.status === 'Review pending').length;
+  const reviewCount = recordsForRole(store, 'student').filter(
+    (r) => r.status === 'Review pending',
+  ).length;
   const { rows: members, load, state } = usePeople();
   const displayRate = (rate: number | null) => (rate === null ? '—' : `${rate}%`);
   const series = Array.from({ length: Math.min(7, period) }, (_, i) => {
@@ -42,7 +40,6 @@ export default function PrincipalDashboard() {
     return {
       first,
       last,
-      lecturers: attendanceSummary(lecturers.filter((r) => r.date >= first && r.date <= last)),
       students: attendanceSummary(students.filter((r) => r.date >= first && r.date <= last)),
     };
   });
@@ -60,9 +57,9 @@ export default function PrincipalDashboard() {
       icon: GraduationCap,
     },
     {
-      label: 'Campus attendance',
+      label: 'Student attendance',
       value: displayRate(summary.rate),
-      note: `${summary.total} reviewed daily records`,
+      note: `${summary.total} reviewed class records`,
       icon: ClipboardCheck,
     },
     {
@@ -84,10 +81,7 @@ export default function PrincipalDashboard() {
         'Pending review',
         'Attendance %',
       ],
-      ...[
-        ['Lecturers', lectureSummary],
-        ['Students', studentSummary],
-      ].map(([name, data]) => {
+      ...[['Students', summary]].map(([name, data]) => {
         const s = data as typeof summary;
         return [name, dates[0], today(), s.total, s.present, s.absent, s.pending, s.rate ?? ''];
       }),
@@ -98,7 +92,7 @@ export default function PrincipalDashboard() {
       <div className="page-heading">
         <div>
           <div className="eyebrow muted">
-            PRINCIPAL’S OFFICE <span className="principal-demo">SAMPLE METRICS</span>
+            PRINCIPAL’S OFFICE <span className="principal-demo">STUDENT RECORDS</span>
           </div>
           <h1>
             Your campus, at a glance<span className="heading-dot">.</span>
@@ -143,12 +137,12 @@ export default function PrincipalDashboard() {
         <Panel
           title="Attendance health"
           subtitle={`${dateLabel(dates[0], { day: 'numeric', month: 'short' })} – ${dateLabel(today(), { day: 'numeric', month: 'short' })}`}
-          action={<TextLink onClick={() => navigate('attendance')}>View lists</TextLink>}
+          action={<TextLink onClick={() => navigate('attendance')}>View students</TextLink>}
         >
           <div
             className="principal-gauge"
             role="img"
-            aria-label={`Campus attendance: ${summary.rate === null ? 'no reviewed records' : `${summary.rate} percent`}`}
+            aria-label={`Student attendance: ${summary.rate === null ? 'no reviewed records' : `${summary.rate} percent`}`}
           >
             <svg viewBox="0 0 260 160" aria-hidden="true">
               <path d="M 25 135 A 105 105 0 0 1 235 135" pathLength="100" className="gauge-track" />
@@ -160,26 +154,12 @@ export default function PrincipalDashboard() {
               />
             </svg>
             <div>
-              <span>Overall attendance</span>
+              <span>Student attendance</span>
               <strong>{displayRate(summary.rate)}</strong>
               <small>{summary.present} attended records</small>
             </div>
           </div>
           <div className="principal-breakdown">
-            <div>
-              <span>
-                <i className="series-dot" />
-                Lecturers
-              </span>
-              <b>{displayRate(lectureSummary.rate)}</b>
-            </div>
-            <div>
-              <span>
-                <i className="series-dot student" />
-                Students
-              </span>
-              <b>{displayRate(studentSummary.rate)}</b>
-            </div>
             <div>
               <span>Awaiting review</span>
               <b>{summary.pending}</b>
@@ -192,10 +172,6 @@ export default function PrincipalDashboard() {
           action={<span className="principal-chart-label">DAILY RECORDS</span>}
         >
           <div className="principal-legend">
-            <span>
-              <i className="series-dot" />
-              Lecturers
-            </span>
             <span>
               <i className="series-dot student" />
               Students
@@ -215,7 +191,7 @@ export default function PrincipalDashboard() {
               {series.map((bucket) => (
                 <div className="principal-bar-group" key={bucket.first}>
                   <div className="principal-bars">
-                    {(['lecturers', 'students'] as const).map((key) => (
+                    {(['students'] as const).map((key) => (
                       <div
                         key={key}
                         className={`principal-bar ${key} ${bucket[key].rate === null ? 'no-data' : ''}`}
@@ -228,7 +204,7 @@ export default function PrincipalDashboard() {
                             ? ` – ${dateLabel(bucket.last, { day: 'numeric', month: 'short' })}`
                             : ''}
                           <br />
-                          {key === 'lecturers' ? 'Lecturers' : 'Students'}:{' '}
+                          Students:{' '}
                           {bucket[key].rate === null
                             ? 'No reviewed records'
                             : `${bucket[key].rate}% · ${bucket[key].total} records`}
@@ -296,7 +272,7 @@ export default function PrincipalDashboard() {
           <div className="table-footer">
             Showing {Math.min(members.length, 6)} of {members.length} members ·{' '}
             <button className="text-link" onClick={() => navigate('attendance')}>
-              Open separate attendance lists <ArrowUpRight size={14} />
+              Open student attendance <ArrowUpRight size={14} />
             </button>
           </div>
         </Panel>
@@ -326,7 +302,7 @@ export default function PrincipalDashboard() {
             </span>
             <ArrowUpRight size={17} />
           </button>
-          <small>Academic demo · changes stay in this browser</small>
+          <small>College records</small>
         </section>
       </div>
     </div>

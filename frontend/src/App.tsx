@@ -22,7 +22,8 @@ import {
 import { Brand, InstitutionLogo, Modal } from './components';
 import { CampusContext } from './context';
 import { initials, permissions, roleLabels, type Page } from './domain';
-import { loadStore, readPreference, saveStore, writePreference } from './storage';
+import { readPreference, writePreference } from './storage';
+import { useAcademic } from './academic';
 import { HandlerHome, PeopleView } from './People';
 import Login from './Login';
 import { useAccess } from './useAccess';
@@ -102,17 +103,13 @@ function Workspace({
   theme: string;
   toggleTheme: () => void;
 }) {
-  const [store, setStore] = useState(() => loadStore(identity));
   const [page, setPage] = useState<Page>('dashboard');
   const [menu, setMenu] = useState(false);
   const [notice, setNotice] = useState('');
-  const [storageError, setStorageError] = useState(false);
   const [search, setSearch] = useState<string | null>(null);
   const [help, setHelp] = useState(false);
-  const user = store.users.find((u) => u.id === identity.role)!;
-  useEffect(() => {
-    setStorageError(!saveStore(store, identity));
-  }, [store, identity]);
+  const { store, commit, refresh, error } = useAcademic(setNotice);
+  const user = store?.users.find((u) => u.id === identity.id);
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(''), 4500);
@@ -133,11 +130,25 @@ function Workspace({
       window.scrollTo({ top: 0, behavior: 'instant' });
     }
   }
+  if (!store || !user)
+    return (
+      <main role="status">
+        {error ? (
+          <>
+            <p>Academic records unavailable. Check database setup and connection.</p>
+            <button onClick={refresh}>Retry</button>
+            <button onClick={logout}>Sign out</button>
+          </>
+        ) : (
+          'Loading academic records...'
+        )}
+      </main>
+    );
   const unread = store.notices.filter((n) => n.userId === user.id && !n.read).length;
   const allowedNav = nav.filter((n) => permissions[user.role].includes(n.id));
   const activePage = permissions[user.role].includes(page) ? page : 'dashboard';
   return (
-    <CampusContext.Provider value={{ store, setStore, user, navigate, toast: setNotice }}>
+    <CampusContext.Provider value={{ store, commit, refresh, user, navigate, toast: setNotice }}>
       <div
         className={`app-shell ${user.role === 'admin' ? 'principal-shell' : user.role === 'lecturer' ? 'lecturer-shell' : ''}`}
       >
@@ -286,9 +297,9 @@ function Workspace({
             className={`main-content ${activePage === 'scanner' ? 'scanner-main' : ''}`}
             key={`${user.id}-${activePage}`}
           >
-            {storageError && (
-              <div className="warning-banner" role="alert">
-                Browser storage is unavailable. Changes will last only for this session.
+            {error && (
+              <div role="alert">
+                Records may be out of date. <button onClick={refresh}>Retry</button>
               </div>
             )}
             {activePage === 'dashboard' ? (
@@ -324,7 +335,7 @@ function Workspace({
                 <span className="footer-dot">·</span> A better academic everyday.
               </span>
               <span>
-                <span className="live-dot" /> Sample academic records · Browser saved
+                <span className="live-dot" /> College records
               </span>
             </footer>
           </main>
@@ -369,10 +380,7 @@ function Workspace({
         {help && (
           <Modal title="Make the most of SMVITM" onClose={() => setHelp(false)}>
             <div className="guide-content">
-              <p>
-                Your sign-in and college access are managed online. Academic records are samples
-                saved in this browser.
-              </p>
+              <p>Academic records are shared through your college account.</p>
               <ol>
                 <li>
                   <b>Explore your day.</b> View your timetable and attendance from Overview.
@@ -386,9 +394,8 @@ function Workspace({
                 </li>
               </ol>
               <p>
-                Lecturer check-in uses a manual review demo. Take attendance includes local,
-                session-only face enrollment and matching. CCTV and live notifications are not
-                connected.
+                Lecturer attendance is coming soon. Student face templates are encrypted on the
+                server.
               </p>
             </div>
             <button className="button primary" onClick={() => setHelp(false)}>

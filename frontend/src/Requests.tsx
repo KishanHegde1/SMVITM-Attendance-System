@@ -21,12 +21,11 @@ import {
   uid,
   validateRequest,
   type LeaveRequest,
-  type Notice,
 } from './domain';
 import { Heading } from './Views';
 
 export default function RequestsView() {
-  const { store, user, setStore, toast } = useCampus();
+  const { store, user, commit, toast } = useCampus();
   const isAdmin = user.role === 'admin';
   const [tab, setTab] = useState<'mine' | 'coverage'>('mine');
   const [filter, setFilter] = useState('All statuses');
@@ -57,57 +56,20 @@ export default function RequestsView() {
     (r) => r.alternateId === user.id && r.alternateStatus === 'Pending' && r.status === 'Pending',
   ).length;
   const name = (id: string) => store.users.find((u) => u.id === id)?.name || 'Former member';
-  function noticesFor(request: LeaveRequest, title: string, text: string): Notice[] {
-    const ids = new Set([
-      request.userId,
-      request.alternateId,
-      ...store.users.filter((u) => u.role === 'admin' && u.active).map((u) => u.id),
-    ]);
-    return [...ids]
-      .filter((id) => id !== user.id)
-      .map((id) => ({
-        id: uid(),
-        userId: id,
-        title,
-        text,
-        date: new Date().toISOString(),
-        read: false,
-        page: 'requests',
-      }));
-  }
-  function create(e: FormEvent) {
+  async function create(e: FormEvent) {
     e.preventDefault();
     const issue = validateRequest(draft, store);
     if (issue) {
       setError(issue);
       return;
     }
-    setStore((s) => ({
-      ...s,
-      requests: [{ ...draft, reason: draft.reason.trim() }, ...s.requests],
-      notices: [
-        ...noticesFor(
-          draft,
-          'A new request needs attention',
-          `${user.name} requested ${draft.type.toLowerCase()} for ${dateLabel(draft.start)}. Alternate acceptance is needed first.`,
-        ),
-        ...s.notices,
-      ],
-      audit: [
-        {
-          id: uid(),
-          actor: user.id,
-          action: 'Request submitted',
-          detail: `${draft.id}: ${draft.type}, ${draft.start} to ${draft.end}. Alternate: ${name(draft.alternateId)}.`,
-          date: new Date().toISOString(),
-        },
-        ...s.audit,
-      ],
-    }));
+    if (!(await commit('/leave', draft))) return;
     setCreating(false);
     toast('Request sent to your alternate for acceptance.');
   }
-  function transition(action: 'accept' | 'decline' | 'approve' | 'reject' | 'return' | 'cancel') {
+  async function transition(
+    action: 'accept' | 'decline' | 'approve' | 'reject' | 'return' | 'cancel',
+  ) {
     if (!selected || selected.status !== 'Pending') return;
     if (
       ['accept', 'decline'].includes(action) &&
@@ -147,22 +109,7 @@ export default function RequestsView() {
         : action === 'accept'
           ? 'Alternate accepted the assigned teaching coverage.'
           : 'Cancelled by the requester.');
-    const detail = `${name(selected.userId)} · ${dateLabel(selected.start)} · ${action === 'accept' ? 'Alternate accepted; awaiting principal review.' : `${changed.status}.`} ${changed.decision}`;
-    setStore((s) => ({
-      ...s,
-      requests: s.requests.map((r) => (r.id === selected.id ? changed : r)),
-      notices: [...noticesFor(changed, 'Request status updated', detail), ...s.notices],
-      audit: [
-        {
-          id: uid(),
-          actor: user.id,
-          action: `Request ${action === 'accept' ? 'coverage accepted' : action === 'decline' ? 'coverage declined' : changed.status.toLowerCase()}`,
-          detail: `${changed.id}: ${selected.status} → ${changed.status}; alternate ${selected.alternateStatus} → ${changed.alternateStatus}. ${changed.decision}`,
-          date: new Date().toISOString(),
-        },
-        ...s.audit,
-      ],
-    }));
+    if (!(await commit('/leave', changed))) return;
     setSelectedId(null);
     toast(
       action === 'accept'
@@ -408,7 +355,7 @@ export default function RequestsView() {
               ))}
               {affected.length > 5 && <small>+ {affected.length - 5} more sessions</small>}
               <small>
-                Demo requests cover full days, up to 31 days. Alternate consent is required.
+                Requests cover full days, up to 31 days. Alternate consent is required.
               </small>
             </div>
             {error && (

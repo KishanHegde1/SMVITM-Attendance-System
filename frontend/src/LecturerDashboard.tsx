@@ -15,10 +15,9 @@ import {
   MapPin,
   ScanFace,
 } from 'lucide-react';
-import { Empty, Status } from './components';
+import { Empty } from './components';
 import { useCampus } from './context';
 import { dateLabel, scheduleFor, timeNow, today } from './domain';
-import { attendanceSummary } from './principalAttendance';
 
 const categories = ['All duties', 'Lectures', 'Laboratories', 'Other duties'] as const;
 type Category = (typeof categories)[number];
@@ -36,8 +35,6 @@ export default function LecturerDashboard() {
           ? d.kind === 'Laboratory'
           : !['Lecture', 'Laboratory'].includes(d.kind)),
   );
-  const summary = attendanceSummary(store.attendance.filter((r) => r.userId === user.id));
-  const arrival = store.attendance.find((r) => r.userId === user.id && r.date === today());
   const pending = store.requests.filter((r) => r.userId === user.id && r.status === 'Pending');
   const assignments = store.requests.filter(
     (r) => r.alternateId === user.id && r.status === 'Pending' && r.alternateStatus === 'Pending',
@@ -60,9 +57,9 @@ export default function LecturerDashboard() {
       color: 'lime',
     },
     {
-      title: 'My check-in',
-      note: arrival ? arrival.status : 'Record your arrival',
-      tag: arrival?.checkout ? 'DAY COMPLETE' : arrival ? 'RECORDED' : 'NOT CHECKED IN',
+      title: 'Lecturer attendance',
+      note: 'Updates in progress',
+      tag: 'COMING SOON',
       icon: CheckCheck,
       page: 'attendance' as const,
       color: 'purple',
@@ -77,8 +74,8 @@ export default function LecturerDashboard() {
     },
     {
       title: 'My reports',
-      note: 'Explore your records',
-      tag: 'INSIGHTS',
+      note: 'Lecturer attendance',
+      tag: 'COMING SOON',
       icon: BarChart3,
       page: 'reports' as const,
       color: 'cyan',
@@ -93,7 +90,7 @@ export default function LecturerDashboard() {
           <p>Welcome, {user.name}. Make room for what matters.</p>
         </div>
         <span className="lecturer-local">
-          <i /> FRONTEND DEMO
+          <i /> LECTURER WORKSPACE
         </span>
       </div>
       <div className="lecturer-controls">
@@ -210,57 +207,12 @@ export default function LecturerDashboard() {
           </section>
           <section className="lecturer-presence">
             <div className="lecturer-card-heading">
-              <h2>My campus presence</h2>
-              <button className="text-link" onClick={() => navigate('attendance')}>
-                See all <ArrowUpRight size={13} />
-              </button>
+              <h2>Lecturer attendance</h2>
             </div>
-            <div className="lecturer-presence-status">
-              <span>Today’s status</span>
-              {arrival ? (
-                <Status value={arrival.status} />
-              ) : (
-                <span className="lecturer-unrecorded">Not checked in</span>
-              )}
-            </div>
-            <div
-              className="lecturer-ring"
-              role="img"
-              aria-label={
-                summary.rate === null
-                  ? 'No reviewed attendance records'
-                  : `Overall attendance ${summary.rate} percent`
-              }
-            >
-              <svg viewBox="0 0 160 160" aria-hidden="true">
-                <circle cx="80" cy="80" r="65" className="lecturer-ring-track" />
-                <circle
-                  cx="80"
-                  cy="80"
-                  r="65"
-                  pathLength="100"
-                  strokeDasharray={`${summary.rate || 0} 100`}
-                  className="lecturer-ring-value"
-                />
-              </svg>
-              <div>
-                <strong>{summary.rate === null ? '—' : `${summary.rate}%`}</strong>
-                <span>Attendance</span>
-              </div>
-            </div>
-            <div className="lecturer-presence-foot">
-              <div>
-                <b>{summary.present}</b>
-                <span>Days attended</span>
-              </div>
-              <div>
-                <b>{summary.pending}</b>
-                <span>Awaiting review</span>
-              </div>
-            </div>
-            <small className="lecturer-record-note">
-              Based on {summary.total} reviewed daily records
-            </small>
+            <p>Updates are in progress. Lecturer attendance is coming soon.</p>
+            <button className="button primary" onClick={() => navigate('scanner')}>
+              Take student attendance
+            </button>
           </section>
         </div>
         <div className="lecturer-lower-grid">

@@ -48,7 +48,7 @@ export default function Dashboard() {
         {
           title: 'Faculty attendance',
           value: `${rate}%`,
-          note: 'From available demo records',
+          note: 'From available records',
           icon: ClipboardCheck,
           color: 'blue',
         },
@@ -71,14 +71,14 @@ export default function Dashboard() {
         {
           title: 'Overall attendance',
           value: `${rate}%`,
-          note: rate >= 75 ? 'Above the 75% demo target' : 'Below the 75% demo target',
+          note: rate >= 75 ? 'Above the 75% target' : 'Below the 75% target',
           icon: ClipboardCheck,
           color: 'mint',
         },
         {
-          title: isStudent ? 'Days attended' : 'Days on campus',
+          title: isStudent ? 'Classes attended' : 'Days on campus',
           value: String(attended).padStart(2, '0'),
-          note: `Of ${records.length} recorded working days`,
+          note: `Of ${records.length} recorded classes`,
           icon: BookOpen,
           color: 'blue',
         },
@@ -92,7 +92,7 @@ export default function Dashboard() {
           color: 'peach',
         },
         {
-          title: isStudent ? 'Days absent' : 'Pending requests',
+          title: isStudent ? 'Classes missed' : 'Pending requests',
           value: String(
             isStudent ? records.filter((a) => a.status === 'Absent').length : pending.length,
           ).padStart(2, '0'),
@@ -241,7 +241,7 @@ export default function Dashboard() {
               <div className="chart-legend">
                 <span className="green-dot" /> Cumulative attendance{' '}
                 <span className="legend-dash" />
-                75% demo target
+                75% target
               </div>
               <span className="chart-rate">
                 {rate}% <TrendingUp size={15} />
@@ -250,7 +250,7 @@ export default function Dashboard() {
             <div
               className="chart"
               role="img"
-              aria-label={`Cumulative attendance trend, currently ${rate} percent. Demo target 75 percent.`}
+              aria-label={`Cumulative attendance trend, currently ${rate} percent. Target 75 percent.`}
             >
               <svg viewBox="0 0 540 215">
                 <defs>

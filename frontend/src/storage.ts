@@ -1,6 +1,4 @@
-import { seedStore, type Store } from './domain';
-import type { Member } from './auth';
-const key = (member: Member) => 'smvitm-sample-v1-' + member.id + '-' + member.role;
+import type { Store } from './domain';
 export function migrateStore(saved: Store): Store {
   if ((saved.demoRevision || 0) >= 2) return saved;
   return {
@@ -27,51 +25,6 @@ export function migrateStore(saved: Store): Store {
       return user;
     }),
   };
-}
-export function loadStore(member: Member): Store {
-  // The sample timetable uses a slot per role. Only the server assigns that role.
-  const store = seedStore();
-  const slot = store.users.find((user) => user.id === member.role)!;
-  Object.assign(slot, {
-    name: member.name,
-    code: '',
-    department: '',
-    section: '',
-    semester: '',
-    designation: member.role === 'admin' ? 'Principal' : '',
-  });
-  try {
-    const saved = JSON.parse(localStorage.getItem(key(member)) || 'null');
-    if (
-      saved?.version === 1 &&
-      ['users', 'attendance', 'requests', 'notices', 'audit'].every((k) =>
-        Array.isArray(saved[k]),
-      ) &&
-      saved.users.some((u: Store['users'][number]) => u.id === member.role)
-    )
-      Object.assign(store, migrateStore(saved));
-  } catch {
-    // Recover from unavailable browser storage.
-  }
-  const current = store.users.find((user) => user.id === member.role)!;
-  Object.assign(current, {
-    role: member.role,
-    email: member.email,
-    active: true,
-    name: member.role === 'admin' ? member.name : current.name || member.name,
-  });
-  return store;
-}
-export function saveStore(data: Store, member: Member): boolean {
-  try {
-    const users = data.users.map((user) =>
-      user.id === member.role ? { ...user, email: '' } : user,
-    );
-    localStorage.setItem(key(member), JSON.stringify({ ...data, users }));
-    return true;
-  } catch {
-    return false;
-  }
 }
 export function readPreference(key: string, fallback: string) {
   try {

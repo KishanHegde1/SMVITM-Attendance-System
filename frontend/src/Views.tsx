@@ -1,3 +1,4 @@
+import { ClassEditor } from './academic';
 import { collegeRequest } from './auth';
 import { useEffect, useState, type FormEvent } from 'react';
 import {
@@ -9,7 +10,6 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  ClipboardCheck,
   Clock3,
   FileText,
   Mail,
@@ -22,16 +22,14 @@ import {
 } from 'lucide-react';
 import { Badge, Empty, Modal, Panel, Status } from './components';
 import { useCampus } from './context';
-import { recordsForRole, type AttendanceGroup } from './principalAttendance';
+import { recordsForRole } from './principalAttendance';
 import {
   dateLabel,
   initials,
   makeCsv,
   roleLabels,
   scheduleFor,
-  timeNow,
   today,
-  uid,
   type Attendance,
   type User,
 } from './domain';
@@ -71,17 +69,16 @@ export function downloadCsv(name: string, rows: unknown[][]) {
 }
 
 export function AttendanceView() {
-  const { store, setStore, user, toast, navigate } = useCampus();
+  const { store, commit, user, toast, navigate } = useCampus();
   const [filter, setFilter] = useState('All statuses');
   const [search, setSearch] = useState('');
   const [correction, setCorrection] = useState<Attendance | null>(null);
   const [reason, setReason] = useState('');
   const [status, setStatus] = useState<Attendance['status']>('Present');
-  const [checkinOpen, setCheckinOpen] = useState(false);
-  const [group, setGroup] = useState<AttendanceGroup>('lecturer');
+  const [showLecturer, setShowLecturer] = useState(false);
   const isPrincipal = user.role === 'admin';
   const all = isPrincipal
-    ? recordsForRole(store, group)
+    ? recordsForRole(store, 'student')
     : store.attendance.filter((a) => a.userId === user.id);
   const records = all
     .filter(
@@ -92,102 +89,30 @@ export function AttendanceView() {
           .includes(search.toLowerCase()),
     )
     .sort((a, b) => b.date.localeCompare(a.date));
-  const current = all.find((a) => a.date === today() && a.userId === user.id);
-  function checkIn() {
-    setStore((s) => {
-      if (s.attendance.some((a) => a.userId === user.id && a.date === today())) return s;
-      const now = timeNow();
-      const duty = scheduleFor(user, today()).find((d) => now >= d.time && now < d.end);
-      return {
-        ...s,
-        attendance: [
-          ...s.attendance,
-          {
-            id: uid(),
-            userId: user.id,
-            date: today(),
-            time: now,
-            status: 'Review pending',
-            activity: duty?.kind || 'Campus presence',
-          },
-        ],
-        audit: [
-          {
-            id: uid(),
-            actor: user.id,
-            action: 'Manual check-in requested',
-            detail: `Arrival at ${now}; awaiting principal verification.`,
-            date: new Date().toISOString(),
-          },
-          ...s.audit,
-        ],
-        notices: [
-          ...s.users
-            .filter((u) => u.role === 'admin' && u.active)
-            .map((u) => ({
-              id: uid(),
-              userId: u.id,
-              title: 'A check-in needs your review',
-              text: `${user.name} submitted a manual arrival at ${now}.`,
-              date: new Date().toISOString(),
-              read: false,
-              page: 'attendance' as const,
-            })),
-          ...s.notices,
-        ],
-      };
-    });
-    setCheckinOpen(false);
-    toast('Demo check-in submitted for principal review.');
-  }
-  function checkout() {
-    setStore((s) => ({
-      ...s,
-      attendance: s.attendance.map((a) =>
-        a.id === current?.id && !a.checkout ? { ...a, checkout: timeNow() } : a,
-      ),
-      audit: [
-        {
-          id: uid(),
-          actor: user.id,
-          action: 'Check-out recorded',
-          detail: `Departure at ${timeNow()}`,
-          date: new Date().toISOString(),
-        },
-        ...s.audit,
-      ],
-    }));
-    toast('Your demo check-out is recorded.');
-  }
-  function saveCorrection(e: FormEvent) {
+  if (user.role === 'lecturer')
+    return (
+      <Heading
+        eyebrow="ATTENDANCE"
+        title="Lecturer attendance"
+        text="Updates are in progress. Lecturer attendance is coming soon."
+      >
+        <button className="button primary" onClick={() => navigate('scanner')}>
+          <ScanFace size={17} /> Take student attendance
+        </button>
+      </Heading>
+    );
+  async function saveCorrection(e: FormEvent) {
     e.preventDefault();
     if (!correction || user.role !== 'admin' || reason.trim().length < 10) return;
-    setStore((s) => ({
-      ...s,
-      attendance: s.attendance.map((a) => (a.id === correction.id ? { ...a, status } : a)),
-      audit: [
-        {
-          id: uid(),
-          actor: user.id,
-          action: 'Attendance reviewed',
-          detail: `${correction.id}: ${correction.status} → ${status}. Reason: ${reason.trim()}`,
-          date: new Date().toISOString(),
-        },
-        ...s.audit,
-      ],
-      notices: [
-        {
-          id: uid(),
-          userId: correction.userId,
-          title: 'Your attendance was updated',
-          text: `${dateLabel(correction.date)}: ${status}. ${reason.trim()}`,
-          date: new Date().toISOString(),
-          read: false,
-          page: 'attendance',
-        },
-        ...s.notices,
-      ],
-    }));
+    if (
+      !(await commit('/correct', {
+        id: correction.id,
+        previous: correction.status,
+        status,
+        reason,
+      }))
+    )
+      return;
     setCorrection(null);
     toast('Attendance updated. The reason is saved in the audit trail.');
   }
@@ -198,8 +123,8 @@ export function AttendanceView() {
       'Role',
       'Department',
       'Date',
-      'Check in',
-      'Check out',
+      'Recorded at',
+      'Method',
       'Activity',
       'Status',
     ],
@@ -210,7 +135,7 @@ export function AttendanceView() {
       store.users.find((u) => u.id === a.userId)?.department,
       a.date,
       a.status === 'Absent' ? '' : a.time,
-      a.status === 'Absent' ? '' : a.checkout,
+      a.method,
       a.activity,
       a.status,
     ]),
@@ -222,38 +147,32 @@ export function AttendanceView() {
         title="Attendance"
         text={
           user.role === 'admin'
-            ? 'Separate records for your lecturers and students. Review, search, and export each list.'
+            ? 'Review, search and export student attendance.'
             : 'Every day is part of your story. Here’s your attendance record.'
         }
       >
-        {user.role === 'lecturer' && (
-          <button className="button primary" onClick={() => navigate('scanner')}>
-            <ScanFace size={17} />
-            Take attendance
-          </button>
-        )}
         <button
           className="button secondary"
           onClick={() =>
             downloadCsv(
-              isPrincipal ? `smvitm-${group}-attendance.csv` : 'smvitm-attendance.csv',
+              isPrincipal ? 'smvitm-student-attendance.csv' : 'smvitm-attendance.csv',
               exportRows(),
             )
           }
         >
           <ArrowDownToLine size={16} />
-          {isPrincipal ? `Export ${group === 'lecturer' ? 'lecturers' : 'students'}` : 'Export CSV'}
+          {isPrincipal ? 'Export students' : 'Export CSV'}
         </button>
       </Heading>
       {isPrincipal && (
         <div className="attendance-group-switch" role="group" aria-label="Attendance list">
-          {(['lecturer', 'student'] as const).map((role) => (
+          {(['student', 'lecturer'] as const).map((role) => (
             <button
               key={role}
-              className={group === role ? 'selected' : ''}
-              aria-pressed={group === role}
+              className={role === 'student' ? 'selected' : ''}
+              aria-pressed={role === 'student'}
               onClick={() => {
-                setGroup(role);
+                if (role === 'lecturer') return setShowLecturer(true);
                 setSearch('');
                 setFilter('All statuses');
               }}
@@ -262,9 +181,14 @@ export function AttendanceView() {
               <span>
                 <b>{role === 'lecturer' ? 'Lecturer attendance' : 'Student attendance'}</b>
                 <small>
-                  {store.users.filter((u) => u.role === role && u.active).length} active{' '}
-                  {role === 'lecturer' ? 'lecturers' : 'students'} ·{' '}
-                  {recordsForRole(store, role).length} records
+                  {role === 'lecturer' ? (
+                    'Coming soon'
+                  ) : (
+                    <>
+                      {store.users.filter((u) => u.role === 'student' && u.active).length} active
+                      students · {all.length} records
+                    </>
+                  )}
                 </small>
               </span>
               <ChevronRight size={18} />
@@ -272,43 +196,19 @@ export function AttendanceView() {
           ))}
         </div>
       )}
-      {user.role === 'lecturer' && (
-        <div className="checkin-banner">
-          <span className="stat-icon mint">
-            <ClipboardCheck size={23} />
-          </span>
-          <div>
-            <h3>
-              {current
-                ? current.checkout
-                  ? 'Your day is complete'
-                  : current.status === 'Review pending'
-                    ? 'Your arrival is awaiting review'
-                    : 'You’re checked in'
-                : 'Ready to start your day?'}
-            </h3>
-            <p>
-              {current
-                ? `Arrival: ${current.time}${current.checkout ? ` · Departure: ${current.checkout}` : ''} · ${current.status}`
-                : 'Submit a demo arrival. The principal can verify it in Attendance.'}
-            </p>
-          </div>
-          {!current ? (
-            <button className="button primary" onClick={() => setCheckinOpen(true)}>
-              Check in <ArrowRight size={16} />
-            </button>
-          ) : !current.checkout && current.status !== 'Absent' ? (
-            <button className="button secondary" onClick={checkout}>
-              Check out
-            </button>
-          ) : (
-            <Badge>Recorded</Badge>
-          )}
-        </div>
+      {showLecturer && (
+        <Modal title="Lecturer attendance" onClose={() => setShowLecturer(false)}>
+          <p className="modal-description">
+            Updates are in progress. Lecturer attendance is coming soon.
+          </p>
+          <button className="button primary" onClick={() => setShowLecturer(false)}>
+            Back to student attendance
+          </button>
+        </Modal>
       )}
       <div className="mini-stats">
         {[
-          { label: isPrincipal ? 'Daily records' : 'Recorded days', value: all.length },
+          { label: 'Class records', value: all.length },
           {
             label: 'Present / late',
             value: all.filter((a) => ['Present', 'Late'].includes(a.status)).length,
@@ -326,12 +226,8 @@ export function AttendanceView() {
         ))}
       </div>
       <Panel
-        title={
-          isPrincipal
-            ? `${group === 'lecturer' ? 'Lecturer' : 'Student'} attendance history`
-            : 'Attendance history'
-        }
-        subtitle="Sample records · All times in India Standard Time"
+        title={isPrincipal ? 'Student attendance history' : 'Attendance history'}
+        subtitle="All times in India Standard Time"
       >
         <div className="table-toolbar">
           <div className="input-icon">
@@ -339,9 +235,7 @@ export function AttendanceView() {
             <input
               aria-label="Search attendance"
               placeholder={
-                isPrincipal
-                  ? `Search name, ${group === 'student' ? 'USN' : 'faculty ID'}, date…`
-                  : 'Search name, date, or activity…'
+                isPrincipal ? 'Search name, USN, date...' : 'Search name, date, or activity…'
               }
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -364,13 +258,13 @@ export function AttendanceView() {
                 <tr>
                   {isPrincipal && (
                     <>
-                      <th>{group === 'lecturer' ? 'Lecturer' : 'Student'}</th>
-                      <th>{group === 'lecturer' ? 'Faculty ID' : 'USN'}</th>
+                      <th>Student</th>
+                      <th>USN</th>
                     </>
                   )}
                   <th>Date</th>
-                  <th>Check in</th>
-                  <th>Check out</th>
+                  <th>Recorded at</th>
+                  <th>Method</th>
                   <th>Activity</th>
                   <th>Status</th>
                   {user.role === 'admin' && <th>Action</th>}
@@ -392,7 +286,7 @@ export function AttendanceView() {
                     )}
                     <td>{dateLabel(a.date)}</td>
                     <td>{a.status === 'Absent' ? '—' : a.time}</td>
-                    <td>{a.status === 'Absent' ? '—' : a.checkout || '—'}</td>
+                    <td>{a.method || '—'}</td>
                     <td>{a.activity}</td>
                     <td>
                       <Status value={a.status} />
@@ -419,29 +313,8 @@ export function AttendanceView() {
         ) : (
           <Empty title="No matching records" text="Try a different search or status filter." />
         )}
-        <div className="table-footer">
-          {records.length} records · Demo data saved in your browser
-        </div>
+        <div className="table-footer">{records.length} records</div>
       </Panel>
-      {checkinOpen && (
-        <Modal title="Record your arrival" onClose={() => setCheckinOpen(false)}>
-          <div className="checkin-modal-icon">
-            <ClipboardCheck size={35} />
-          </div>
-          <p className="modal-description">
-            This demo records a manual check-in at <b>{timeNow()} IST</b>. It stays pending until an
-            principal reviews it. Camera and campus-network verification will be connected later.
-          </p>
-          <div className="modal-actions">
-            <button className="button secondary" onClick={() => setCheckinOpen(false)}>
-              Cancel
-            </button>
-            <button className="button primary" onClick={checkIn}>
-              Submit demo check-in
-            </button>
-          </div>
-        </Modal>
-      )}
       {correction && (
         <Modal title="Review attendance" onClose={() => setCorrection(null)}>
           <form onSubmit={saveCorrection}>
@@ -536,9 +409,10 @@ export function ScheduleView() {
           Today
         </button>
       </Heading>
+      {user.role === 'admin' && <ClassEditor />}
       <Panel
         title={dateLabel(date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
-        subtitle="Recurring demo timetable · AI & Data Science department"
+        subtitle="Recurring timetable"
         action={
           <div className="schedule-controls">
             <button className="icon-button" onClick={() => move(-1)} aria-label="Previous day">
@@ -784,38 +658,19 @@ export function ProfileView() {
 }
 
 function AcademicProfile() {
-  const { user, setStore, toast } = useCampus();
+  const { user, store, commit, toast } = useCampus();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ ...user });
-  function save(e: FormEvent) {
+  async function save(e: FormEvent) {
     e.preventDefault();
-    setStore((s) => ({
-      ...s,
-      users: s.users.map((u) =>
-        u.id === user.id
-          ? {
-              ...u,
-              name: draft.name.trim(),
-              department: draft.department.trim(),
-              code: draft.code.trim().toUpperCase(),
-              phone: draft.phone.trim(),
-              designation: draft.designation.trim(),
-              semester: draft.semester,
-              section: draft.section.trim().toUpperCase(),
-            }
-          : u,
-      ),
-      audit: [
-        {
-          id: uid(),
-          actor: user.id,
-          action: 'Profile updated',
-          detail: 'Personal profile details updated.',
-          date: new Date().toISOString(),
-        },
-        ...s.audit,
-      ],
-    }));
+    if (
+      !(await commit('/profile', {
+        ...draft,
+        code: draft.code.trim().toUpperCase(),
+        section: draft.section.trim().toUpperCase(),
+      }))
+    )
+      return;
     setEditing(false);
     toast('Your profile has been updated.');
   }
@@ -835,6 +690,17 @@ function AcademicProfile() {
   );
   return (
     <>
+      {user.role === 'student' && store.templates?.includes(user.id) && (
+        <button
+          className="button secondary"
+          onClick={() => {
+            if (confirm('Delete your saved face template?'))
+              void commit('/faces/' + user.id + '/remove', {});
+          }}
+        >
+          Delete my face template
+        </button>
+      )}
       <Heading
         eyebrow="A SPACE THAT’S YOURS"
         title="My profile"
@@ -979,14 +845,17 @@ function GraduationIcon() {
 }
 
 export function NotificationsView() {
-  const { store, user, setStore, navigate, toast } = useCampus();
+  const { store, user, commit, navigate, toast } = useCampus();
   const [onlyUnread, setOnlyUnread] = useState(false);
   const notices = store.notices.filter((n) => n.userId === user.id && (!onlyUnread || !n.read));
-  function markAll() {
-    setStore((s) => ({
-      ...s,
-      notices: s.notices.map((n) => (n.userId === user.id ? { ...n, read: true } : n)),
-    }));
+  async function markAll() {
+    if (
+      !(await commit(
+        '/read',
+        notices.map((n) => n.id),
+      ))
+    )
+      return;
     toast('All notifications marked as read.');
   }
   return (
@@ -1020,12 +889,7 @@ export function NotificationsView() {
                 key={n.id}
                 className={`notification-row ${!n.read ? 'unread' : ''}`}
                 onClick={() => {
-                  setStore((s) => ({
-                    ...s,
-                    notices: s.notices.map((item) =>
-                      item.id === n.id ? { ...item, read: true } : item,
-                    ),
-                  }));
+                  void commit('/read', [n.id]);
                   navigate(n.page);
                 }}
               >
@@ -1068,6 +932,14 @@ export function ReportsView() {
   const { store, user, toast } = useCampus();
   const [period, setPeriod] = useState('Monthly');
   const [member, setMember] = useState('all');
+  if (user.role === 'lecturer')
+    return (
+      <Heading
+        eyebrow="REPORTS"
+        title="Lecturer attendance"
+        text="Updates are in progress. Lecturer attendance is coming soon."
+      />
+    );
   const start = new Date(`${today()}T12:00:00`);
   if (period === 'Weekly') start.setDate(start.getDate() - 6);
   else if (period === 'Monthly') start.setDate(1);
@@ -1079,7 +951,7 @@ export function ReportsView() {
     start.setMonth(0);
   }
   const startString = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-${String(start.getDate()).padStart(2, '0')}`;
-  const records = store.attendance.filter(
+  const records = recordsForRole(store, 'student').filter(
     (a) =>
       (user.role === 'admin' ? member === 'all' || a.userId === member : a.userId === user.id) &&
       a.date >= startString &&
@@ -1087,7 +959,7 @@ export function ReportsView() {
   );
   const attendanceUsers = store.users.filter(
     (u) =>
-      u.role !== 'admin' &&
+      u.role === 'student' &&
       (user.role === 'admin' ? member === 'all' || u.id === member : u.id === user.id),
   );
   const rows = attendanceUsers.map((u) => {
@@ -1151,7 +1023,7 @@ export function ReportsView() {
       <section className="report-sheet">
         <Panel
           title={`${period} attendance report`}
-          subtitle={`${dateLabel(startString)} – ${dateLabel(today())} · Sample data`}
+          subtitle={`${dateLabel(startString)} – ${dateLabel(today())}`}
         >
           <div className="table-toolbar">
             <select
@@ -1170,8 +1042,9 @@ export function ReportsView() {
                 onChange={(e) => setMember(e.target.value)}
               >
                 <option value="all">All members</option>
+                <option value="all">All students</option>
                 {store.users
-                  .filter((u) => u.role !== 'admin')
+                  .filter((u) => u.role === 'student')
                   .map((u) => (
                     <option key={u.id} value={u.id}>
                       {u.name}
@@ -1212,7 +1085,7 @@ export function ReportsView() {
             </table>
           </div>
           <div className="table-footer">
-            Pending reviews are excluded from attendance percentages. Demo target: 75%.
+            Pending reviews are excluded from attendance percentages. Target 75%.
           </div>
         </Panel>
       </section>
