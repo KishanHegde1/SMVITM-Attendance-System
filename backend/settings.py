@@ -2,7 +2,9 @@ import os
 from pathlib import Path
 from urllib.parse import urlsplit
 
-import psycopg
+from contextlib import contextmanager
+from psycopg.rows import tuple_row
+from psycopg_pool import ConnectionPool
 from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent
@@ -18,5 +20,15 @@ if not DATABASE.startswith(("postgresql://", "postgres://")):
     raise RuntimeError("Check DATABASE_URL in backend/.env")
 
 
+_pool = ConnectionPool(DATABASE, min_size=0, max_size=4, max_idle=60, timeout=12,
+                       kwargs={"connect_timeout": 10, "prepare_threshold": None},
+                       open=True)
+
+
+@contextmanager
 def connect():
-    return psycopg.connect(DATABASE, connect_timeout=10, prepare_threshold=None)
+    with _pool.connection() as db:
+        # Academic queries use dictionaries, session queries expect tuples.
+        db.row_factory = tuple_row
+        db.autocommit = False
+        yield db

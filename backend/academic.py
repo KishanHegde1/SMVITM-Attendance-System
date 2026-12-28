@@ -231,7 +231,11 @@ def templates(db, key, roster=None):
     if roster is not None:
         query += " AND student=ANY(%s::uuid[])"
         params = (list(roster),)
-    for row in db.execute(query,params):
+    yield from decode_templates(db.execute(query,params), key)
+
+
+def decode_templates(rows, key):
+    for row in rows:
         try:
             payload = json.loads(key.decrypt(bytes(row["encrypted_samples"])))
         except InvalidToken:
@@ -305,8 +309,9 @@ def record(db,user,cid,student,subject,status,method):
         VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING id, recorded_at""",
         (student,cid,user["id"],status,method)).fetchone()
     if row:
-        audit(db,user,"Student attendance: "+method,row["id"])
-        notify(db,student,"Attendance recorded",f"{subject}: {status}")
+        with db.pipeline():
+            audit(db,user,"Student attendance: "+method,row["id"])
+            notify(db,student,"Attendance recorded",f"{subject}: {status}")
     else:
         existing = db.execute("""SELECT status, recorded_at FROM student_attendance WHERE student=%s AND class_id=%s
             AND day=(now() AT TIME ZONE 'Asia/Kolkata')::date""",(student,cid)).fetchone()
@@ -321,10 +326,28 @@ def scheduled(session):
 
 @router.post("/scan")
 def scan(p: Samples,user=Depends(actor),db=Depends(transaction, scope="function")):
-    session,roster = authorized_class(db,user,p.classId)
-    scheduled(session)
+    check(user["role"]=="lecturer")
     validate_samples(p.samples)
-    student = match(p.samples,templates(db,cipher(),roster))
+    day = datetime.now(IST).date().isoformat()
+    # Reject unauthorized classes before returning any encrypted samples.
+    rows = db.execute("""
+        SELECT c.subject,c.days,t.student,t.encrypted_samples
+        FROM classes c
+        LEFT JOIN LATERAL (
+            SELECT f.student,f.encrypted_samples
+            FROM enrollments e JOIN members m ON m.auth_user_id=e.student
+            JOIN student_face_templates f ON f.student=e.student
+            WHERE e.class_id=c.id AND m.active AND m.role='student' AND f.expires_at>now()
+        ) t ON true
+        WHERE c.id=%s AND c.active AND COALESCE((
+            SELECT alternate FROM leave_requests WHERE requester=c.faculty
+            AND data->>'status'='Approved' AND data->>'start'<=%s AND data->>'end'>=%s
+        ),c.faculty)=%s FOR SHARE OF c
+    """,(p.classId,day,day,user["id"])).fetchall()
+    check(rows)
+    session = rows[0]
+    scheduled(session)
+    student = match(p.samples,decode_templates((r for r in rows if r["student"]),cipher()))
     if not student:
         return {"student":None}
     return record(db,user,p.classId,student,session["subject"],"Present","face")

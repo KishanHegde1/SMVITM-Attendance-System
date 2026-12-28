@@ -24,7 +24,7 @@ import { duties, initials, timeNow, today, uid } from './domain';
 import { CameraSession, cameraError } from './camera';
 import { detectFaces, loadFaceEngine } from './faceEngine';
 import { REQUIRED_STABLE_MATCHES } from './faceMatching';
-import { collegeRequest } from './auth';
+import { collegeRequest, prepareScanSession } from './auth';
 import './scanner.css';
 
 type CameraState = 'starting' | 'ready' | 'off' | 'error';
@@ -115,6 +115,7 @@ export default function AttendanceScanner() {
       return;
     }
     try {
+      void loadFaceEngine().catch(() => {}); // prepare() handles failures.
       const stream = await cameraRef.current.open((constraints) =>
         navigator.mediaDevices.getUserMedia(
           source ? { audio: false, video: { deviceId: { exact: source } } } : constraints,
@@ -177,7 +178,7 @@ export default function AttendanceScanner() {
       setStatus(
         classes.length
           ? 'Select a teaching session to start scanning.'
-          : 'No teaching sessions assigned.',
+          : 'Ask the principal to schedule a class and enroll students in Timetable.',
       );
       return;
     }
@@ -211,6 +212,7 @@ export default function AttendanceScanner() {
     if (busy || camera !== 'ready' || !activeTemplates.length || !classId) return;
     const token = ++taskRef.current;
     let samples: number[][] = [];
+    let pending: ReturnType<typeof prepareScanSession> | undefined;
     try {
       if (!(await prepare(token))) return;
       setOperation('scanning');
@@ -238,11 +240,12 @@ export default function AttendanceScanner() {
             width: box.width / video.videoWidth,
             height: box.height / video.videoHeight,
           });
+          if (!samples.length) pending = prepareScanSession();
           samples.push(Array.from(faces[0].descriptor));
           setProgress(samples.length);
           setStatus('Checking registered face...');
           if (samples.length === REQUIRED_STABLE_MATCHES) {
-            const match = await collegeRequest('/academic/scan', { classId, samples });
+            const match = await collegeRequest('/academic/scan', { classId, samples }, pending);
             samples = [];
             if (token !== taskRef.current || !mountedRef.current) return;
             if (!match.student) {
@@ -280,7 +283,7 @@ export default function AttendanceScanner() {
             return;
           }
         }
-        await new Promise((resolve) => setTimeout(resolve, 250));
+        await new Promise((resolve) => setTimeout(resolve, samples.length ? 65 : 150));
       }
       if (mountedRef.current && token === taskRef.current) {
         setOperation('idle');

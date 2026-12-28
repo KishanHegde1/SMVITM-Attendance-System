@@ -59,8 +59,12 @@ function request(session: Session, path: string, body?: unknown) {
     body: JSON.stringify(body),
   });
 }
-export async function collegeRequest(path: string, body?: unknown) {
-  const session = await getSession();
+export function prepareScanSession() {
+  return getSession().catch(() => null);
+}
+
+export async function collegeRequest(path: string, body?: unknown, pending = getSession()) {
+  const session = await pending;
   if (!session) throw new Error('Sign in again');
   const result = await request(session, path, body);
   if (!result.ok) throw new Error(String(result.status));

@@ -67,6 +67,7 @@ def current_session(credentials: HTTPAuthorizationCredentials | None = Depends(b
     subject = verified_subject(credentials.credentials)
     try:
         with connect() as db:
+            db.autocommit = True  # Single read, no extra BEGIN/COMMIT round trips.
             row = db.execute(SESSION_QUERY, (session_id, subject)).fetchone()
     except psycopg.Error:
         raise HTTPException(503, "database_unavailable") from None
