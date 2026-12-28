@@ -1,3 +1,4 @@
+import RegisterFace from './RegisterFace';
 import { useEffect, useState } from 'react';
 import {
   BarChart3,
@@ -39,6 +40,7 @@ import AttendanceScanner from './AttendanceScanner';
 const nav = [
   { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
   { id: 'attendance', label: 'Attendance', icon: ClipboardCheck },
+  { id: 'register-face', label: 'Register Face', icon: ScanFace },
   { id: 'scanner', label: 'Take attendance', icon: ScanFace },
   { id: 'schedule', label: 'Timetable', icon: CalendarDays },
   { id: 'requests', label: 'Leave & approvals', icon: FileCheck2 },
@@ -312,6 +314,8 @@ function Workspace({
               )
             ) : activePage === 'attendance' ? (
               <AttendanceView />
+            ) : activePage === 'register-face' ? (
+              <RegisterFace />
             ) : activePage === 'scanner' ? (
               <AttendanceScanner />
             ) : activePage === 'schedule' ? (

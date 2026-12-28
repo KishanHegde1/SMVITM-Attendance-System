@@ -27,6 +27,27 @@ class Matching(unittest.TestCase):
                 a.validate_samples(bad)
 
 
+class StudentEnrollment(unittest.TestCase):
+    def test_account_binding(self):
+        user = {"role":"student", "id":str(uuid4())}
+        data = {"samples":[[0.1]*128]*3, "consent":True}
+        from fastapi import FastAPI
+        app = FastAPI()
+        app.include_router(a.router)
+        app.dependency_overrides[a.actor] = lambda: user
+        app.dependency_overrides[a.transaction] = lambda: None
+        client = TestClient(app)
+        with patch.object(a,"save_template",return_value={"ok":True}) as save:
+            def post(**changes):
+                return client.post("/api/academic/faces/self",json={**data,**changes}).status_code
+            self.assertEqual(post(student=str(uuid4())),422)
+            self.assertEqual(post(consent=False),422)
+            self.assertEqual(post(),200)
+            save.assert_called_once_with(None,user,a.UUID(user["id"]),data["samples"])
+            user["role"]="lecturer"
+            self.assertEqual(post(),403)
+
+
 @unittest.skipUnless(os.getenv("SMVITM_TEST_DB"),"requires disposable PostgreSQL")
 class Workflows(unittest.TestCase):
     def test_workflows(self):

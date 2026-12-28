@@ -658,7 +658,7 @@ export function ProfileView() {
 }
 
 function AcademicProfile() {
-  const { user, store, commit, toast } = useCampus();
+  const { user, store, commit, toast, navigate } = useCampus();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ ...user });
   async function save(e: FormEvent) {
@@ -690,15 +690,10 @@ function AcademicProfile() {
   );
   return (
     <>
-      {user.role === 'student' && store.templates?.includes(user.id) && (
-        <button
-          className="button secondary"
-          onClick={() => {
-            if (confirm('Delete your saved face template?'))
-              void commit('/faces/' + user.id + '/remove', {});
-          }}
-        >
-          Delete my face template
+      {user.role === 'student' && (
+        <button className="button secondary" onClick={() => navigate('register-face')}>
+          <ScanFace size={17} />
+          {store.templates?.includes(user.id) ? 'Manage registered face' : 'Register Face'}
         </button>
       )}
       <Heading

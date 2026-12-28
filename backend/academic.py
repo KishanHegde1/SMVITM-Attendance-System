@@ -257,18 +257,35 @@ def match(samples, candidates):
 def enroll(p: Enrollment,user=Depends(actor),db=Depends(transaction)):
     _, roster = authorized_class(db,user,p.classId)
     check(p.student in roster)
-    validate_samples(p.samples)
+    return save_template(db, user, p.student, p.samples)
+
+
+class SelfEnrollment(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    samples: list[list[FiniteFloat]] = Field(min_length=3,max_length=3)
+    consent: bool
+
+
+@router.post("/faces/self")
+def register_self(p: SelfEnrollment, user=Depends(actor), db=Depends(transaction)):
+    check(user["role"] == "student")
+    check(p.consent, "consent_required", 422)
+    return save_template(db, user, UUID(user["id"]), p.samples)
+
+
+def save_template(db, user, student, samples):
+    validate_samples(samples)
     key = cipher()
     db.execute("LOCK TABLE student_face_templates IN SHARE ROW EXCLUSIVE MODE")
     db.execute("DELETE FROM student_face_templates WHERE expires_at<=now()")
     for uid,ts in templates(db,key):
-        check(uid!=p.student and all(sum(dist(s,t) for t in ts)/3>=0.48 for s in p.samples),
+        check(uid!=student and all(sum(dist(s,t) for t in ts)/3>=0.48 for s in samples),
               "already_enrolled",409)
-    data = key.encrypt(json.dumps(dict(student=str(p.student),samples=p.samples)).encode())
+    data = key.encrypt(json.dumps(dict(student=str(student),samples=samples)).encode())
     db.execute("""INSERT INTO student_face_templates(student,encrypted_samples,enrolled_by)
-                  VALUES (%s,%s,%s)""",(p.student,data,user["id"]))
-    audit(db,user,"Face enrolled with consent",p.student)
-    notify(db,p.student,"Face registered","You can remove your template from your profile.","profile")
+                  VALUES (%s,%s,%s)""",(student,data,user["id"]))
+    audit(db,user,"Face enrolled with consent",student)
+    notify(db,student,"Face registered","You can remove your template from your profile.","profile")
     return {"ok":True}
 
 

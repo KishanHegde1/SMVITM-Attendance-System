@@ -2,6 +2,7 @@ export type Role = 'student' | 'lecturer' | 'admin';
 export type Page =
   | 'dashboard'
   | 'attendance'
+  | 'register-face'
   | 'scanner'
   | 'schedule'
   | 'requests'
@@ -91,7 +92,7 @@ export const roleLabels: Record<Role, string> = {
   admin: 'Principal',
 };
 export const permissions: Record<Role, Page[]> = {
-  student: ['dashboard', 'attendance', 'schedule', 'notifications', 'profile'],
+  student: ['dashboard', 'register-face', 'attendance', 'schedule', 'notifications', 'profile'],
   lecturer: [
     'dashboard',
     'attendance',
