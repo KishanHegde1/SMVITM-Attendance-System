@@ -71,6 +71,7 @@ def snapshot(user=Depends(actor), db=Depends(transaction)):
     check(role in ("student", "admin", "lecturer"))
     admin = role == "admin"
     classes = timetable(db)
+    general = role == "lecturer" and not classes
     substitutes = coverage_today(db)
     for c in classes:
         c["substitute"] = substitutes.get(c["facultyId"])
@@ -86,6 +87,12 @@ def snapshot(user=Depends(actor), db=Depends(transaction)):
                 roster.update(c["students"])
             else:
                 c["students"] = []
+    if general:
+        # Only include students already marked by this lecturer today.
+        roster.update(r["id"] for r in db.execute("""
+            SELECT student::text id FROM student_attendance WHERE class_id IS NULL
+            AND marked_by=%s AND day=(now() AT TIME ZONE 'Asia/Kolkata')::date
+        """,(uid,)))
     users = []
     for row in db.execute("""
         SELECT auth_user_id::text id,approved_email email,display_name,role,active,data
@@ -102,9 +109,9 @@ def snapshot(user=Depends(actor), db=Depends(transaction)):
             row["email"] = info["phone"] = ""
         users.append({**info, **row})
     attendance = db.execute("""
-        SELECT a.id,student "userId",class_id "classId",day date,
+        SELECT a.id,student "userId",COALESCE(class_id::text,'general') "classId",day date,
           to_char(recorded_at AT TIME ZONE 'Asia/Kolkata','HH24:MI') time,
-          status,subject activity,method FROM student_attendance a JOIN classes c ON c.id=class_id
+          status,COALESCE(subject,'General attendance') activity,method FROM student_attendance a LEFT JOIN classes c ON c.id=class_id
         WHERE %s OR (student=%s AND %s) OR ((faculty=%s OR a.marked_by=%s) AND %s) ORDER BY recorded_at DESC
     """, (admin, uid, role=="student", uid, uid, role == "lecturer")).fetchall()
     requests = db.execute("""SELECT data FROM leave_requests
@@ -117,7 +124,10 @@ def snapshot(user=Depends(actor), db=Depends(transaction)):
         db.execute("DELETE FROM student_face_templates WHERE student=%s AND expires_at<=now()", (uid,))
     templates = db.execute("""SELECT student::text id FROM student_face_templates
         WHERE expires_at>now() AND student=ANY(%s::uuid[])""", (list(roster),))
-    return dict(version=1, users=users, duties=classes, attendance=attendance,
+    general_count = db.execute("""SELECT count(*) n FROM student_face_templates f
+        JOIN members m ON m.auth_user_id=f.student
+        WHERE m.active AND m.role='student' AND f.expires_at>now()""").fetchone()["n"] if general else None
+    return dict(version=1, generalCount=general_count, users=users, duties=classes, attendance=attendance,
                 requests=[r["data"] for r in requests], notices=notices.fetchall(), audit=logs,
                 templates=[r["id"] for r in templates])
 
@@ -313,7 +323,7 @@ def record(db,user,cid,student,subject,status,method):
             audit(db,user,"Student attendance: "+method,row["id"])
             notify(db,student,"Attendance recorded",f"{subject}: {status}")
     else:
-        existing = db.execute("""SELECT status, recorded_at FROM student_attendance WHERE student=%s AND class_id=%s
+        existing = db.execute("""SELECT status, recorded_at FROM student_attendance WHERE student=%s AND class_id IS NOT DISTINCT FROM %s
             AND day=(now() AT TIME ZONE 'Asia/Kolkata')::date""",(student,cid)).fetchone()
         check(existing and existing["status"]==status,"review_required",409)
     saved = row or existing
@@ -324,11 +334,36 @@ def scheduled(session):
     check(datetime.now(IST).isoweekday()%7 in session["days"],"not_scheduled_today",409)
 
 
+class ScanSamples(Samples):
+    classId: UUID | Literal["general"]
+
+
+def general_scan(db,user,samples):
+    # Serialize against timetable creation so stale clients cannot bypass class rules.
+    db.execute("LOCK TABLE classes IN SHARE MODE")
+    check(not timetable(db), "timetable_active", 409)
+    rows = db.execute("""
+        SELECT f.student,f.encrypted_samples,COALESCE(p.data->>'name',m.display_name) display_name,
+               split_part(m.approved_email,'@',1) fallback,p.data->>'code' code
+        FROM student_face_templates f JOIN members m ON m.auth_user_id=f.student
+        LEFT JOIN profiles p ON p.member=f.student
+        WHERE m.active AND m.role='student' AND f.expires_at>now()
+    """).fetchall()
+    student = match(samples,decode_templates(rows,cipher()))
+    if not student:
+        return {"student":None}
+    person = next(r for r in rows if r["student"]==student)
+    result = record(db,user,None,student,"General attendance","Present","face")
+    return {**result,"name":person["display_name"] or person["fallback"],"code":person["code"] or ""}
+
+
 @router.post("/scan")
-def scan(p: Samples,user=Depends(actor),db=Depends(transaction, scope="function")):
+def scan(p: ScanSamples,user=Depends(actor),db=Depends(transaction, scope="function")):
     check(user["role"]=="lecturer")
     validate_samples(p.samples)
     day = datetime.now(IST).date().isoformat()
+    if p.classId == "general":
+        return general_scan(db,user,p.samples)
     # Reject unauthorized classes before returning any encrypted samples.
     rows = db.execute("""
         SELECT c.subject,c.days,t.student,t.encrypted_samples

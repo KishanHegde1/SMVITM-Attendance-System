@@ -1,4 +1,5 @@
 import os
+import atexit
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -23,6 +24,7 @@ if not DATABASE.startswith(("postgresql://", "postgres://")):
 _pool = ConnectionPool(DATABASE, min_size=0, max_size=4, max_idle=60, timeout=12,
                        kwargs={"connect_timeout": 10, "prepare_threshold": None},
                        open=True)
+atexit.register(_pool.close)
 
 
 @contextmanager

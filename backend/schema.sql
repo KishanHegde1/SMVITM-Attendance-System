@@ -82,6 +82,10 @@ CREATE TABLE IF NOT EXISTS smvitm.student_attendance (
     method text NOT NULL CHECK(method IN ('face','manual')),
     UNIQUE(student,class_id,day)
 );
+-- General attendance has no class and is unique per student per IST day.
+ALTER TABLE smvitm.student_attendance ALTER COLUMN class_id DROP NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS general_attendance_daily
+    ON smvitm.student_attendance(student, day) WHERE class_id IS NULL;
 CREATE TABLE IF NOT EXISTS smvitm.leave_requests (
     id uuid PRIMARY KEY, requester uuid NOT NULL REFERENCES smvitm.members,
     alternate uuid NOT NULL REFERENCES smvitm.members CHECK(alternate<>requester),

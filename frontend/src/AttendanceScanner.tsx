@@ -47,19 +47,25 @@ export default function AttendanceScanner() {
       (duty.substitute ?? duty.facultyId) === user.id &&
       ['Lecture', 'Laboratory'].includes(duty.kind),
   );
-  const [classId, setClassId] = useState(() => {
+  const general = store.generalCount != null;
+  const [selectedClass, setClassId] = useState(() => {
     const day = new Date(today() + 'T12:00:00Z').getUTCDay();
     const clock = timeNow();
     const scheduled = classes.filter((c) => c.days.includes(day));
     const current = scheduled.filter((c) => c.time <= clock && clock < c.end);
     return current.length === 1 ? current[0].id : scheduled.length === 1 ? scheduled[0].id : '';
   });
+  const classId = general ? 'general' : selectedClass;
   const autoStart = useRef(true);
   const students = store.users.filter(
     (s) =>
       s.active &&
       s.role === 'student' &&
-      classes.find((c) => c.id === classId)?.students?.includes(s.id),
+      (general
+        ? store.attendance.some(
+            (r) => r.userId === s.id && r.classId === classId && r.date === today(),
+          )
+        : classes.find((c) => c.id === classId)?.students?.includes(s.id)),
   );
   const templates = store.templates || [];
   const [result, setResult] = useState<ScanResult | null>(null);
@@ -73,7 +79,8 @@ export default function AttendanceScanner() {
     height: number;
   } | null>(null);
   const busy = operation !== 'idle';
-  const activeTemplates = students.filter((s) => templates.includes(s.id));
+  const registeredCount =
+    store.generalCount ?? students.filter((s) => templates.includes(s.id)).length;
   const present = students.filter((student) =>
     store.attendance.some(
       (record) =>
@@ -182,13 +189,13 @@ export default function AttendanceScanner() {
       );
       return;
     }
-    if (!activeTemplates.length) {
-      setStatus('No registered faces in this class. Students can register through their profiles.');
+    if (!registeredCount) {
+      setStatus('No registered faces available. Students can register through their profiles.');
       return;
     }
     autoStart.current = false;
     void scan();
-  }, [camera, classId, busy, activeTemplates.length, classes.length]);
+  }, [camera, classId, busy, registeredCount, classes.length]);
 
   function stopScan() {
     taskRef.current++;
@@ -209,7 +216,7 @@ export default function AttendanceScanner() {
   }
 
   async function scan() {
-    if (busy || camera !== 'ready' || !activeTemplates.length || !classId) return;
+    if (busy || camera !== 'ready' || !registeredCount || !classId) return;
     const token = ++taskRef.current;
     let samples: number[][] = [];
     let pending: ReturnType<typeof prepareScanSession> | undefined;
@@ -253,7 +260,7 @@ export default function AttendanceScanner() {
               setProgress(0);
               continue;
             }
-            const student = students.find((s) => s.id === match.student);
+            const student = general ? match : students.find((s) => s.id === match.student);
             if (!student) {
               void refresh();
               throw new Error('Class list changed. Check the attendance record.');
@@ -321,7 +328,11 @@ export default function AttendanceScanner() {
           <h1>
             Presence, in focus<span>.</span>
           </h1>
-          <p>A clear view of your classroom. One student at a time.</p>
+          <p>
+            {general
+              ? 'General attendance · No timetable required. One record per student per day.'
+              : 'A clear view of your classroom. One student at a time.'}
+          </p>
         </div>
         <div className="studio-heading-actions">
           <span className="studio-pill">
@@ -338,11 +349,11 @@ export default function AttendanceScanner() {
         <div>
           <span>
             <Users size={15} />
-            Class roster
+            {general ? 'Scanned today' : 'Class roster'}
           </span>
           <strong>
             {String(students.length).padStart(2, '0')}
-            <small>active students</small>
+            <small>{general ? 'your records' : 'active students'}</small>
           </strong>
         </div>
         <div>
@@ -351,7 +362,7 @@ export default function AttendanceScanner() {
             Face templates
           </span>
           <strong>
-            {String(activeTemplates.length).padStart(2, '0')}
+            {String(registeredCount).padStart(2, '0')}
             <small>registered students</small>
           </strong>
         </div>
@@ -362,7 +373,7 @@ export default function AttendanceScanner() {
           </span>
           <strong>
             {String(present.length).padStart(2, '0')}
-            <small>class records today</small>
+            <small>records today</small>
           </strong>
         </div>
         <div>
@@ -543,7 +554,7 @@ export default function AttendanceScanner() {
               <button
                 className="studio-button"
                 onClick={() => void scan()}
-                disabled={camera !== 'ready' || !activeTemplates.length || !classId}
+                disabled={camera !== 'ready' || !registeredCount || !classId}
               >
                 <ScanFace size={17} />
                 {result ? 'Scan next student' : 'Start face scan'}
@@ -556,7 +567,7 @@ export default function AttendanceScanner() {
               Capture
             </span>
             <ChevronRight size={14} />
-            <span className={activeTemplates.length ? 'complete' : ''}>
+            <span className={registeredCount ? 'complete' : ''}>
               <Fingerprint size={15} />
               Match template
             </span>
@@ -578,7 +589,7 @@ export default function AttendanceScanner() {
               Teaching session
               <select
                 value={classId}
-                disabled={busy}
+                disabled={busy || general}
                 onChange={(e) => {
                   autoStart.current = true;
                   setError('');
@@ -588,6 +599,7 @@ export default function AttendanceScanner() {
                   setResult(null);
                 }}
               >
+                {general && <option value="general">General attendance</option>}
                 <option value="" disabled>
                   {classes.length ? 'Select a class' : 'No teaching sessions assigned'}
                 </option>
@@ -633,7 +645,7 @@ export default function AttendanceScanner() {
         <section className="studio-panel roster-panel">
           <div className="studio-panel-heading">
             <span className="studio-section-number">02</span>
-            <h2>Student roster</h2>
+            <h2>{general ? 'Your scans today' : 'Student roster'}</h2>
             <span className="studio-count">{students.length}</span>
           </div>
           {students.length ? (
@@ -656,34 +668,36 @@ export default function AttendanceScanner() {
                   </span>
                   <span
                     className={`template-status ${enrolled ? 'enrolled' : ''}`}
-                    title={
-                      enrolled ? 'Registered face template' : 'No face template on file'
-                    }
+                    title={enrolled ? 'Registered face template' : 'No face template on file'}
                   >
                     <Fingerprint size={14} />
                     {enrolled ? 'Registered' : 'No template'}
                   </span>
-                  <select
-                    aria-label={'Mark attendance for ' + student.name}
-                    disabled={busy || !!recorded}
-                    value=""
-                    onChange={(e) => {
-                      const status = e.target.value;
-                      if (status && confirm('Mark ' + student.name + ' as ' + status + '?'))
-                        void commit('/attendance', { student: student.id, classId, status });
-                    }}
-                  >
-                    <option value="">{recorded ? 'Recorded' : 'Mark...'}</option>
-                    {['Present', 'Absent', 'Late', 'On duty', 'Review pending'].map((status) => (
-                      <option key={status}>{status}</option>
-                    ))}
-                  </select>
+                  {!general && (
+                    <select
+                      aria-label={'Mark attendance for ' + student.name}
+                      disabled={busy || !!recorded}
+                      value=""
+                      onChange={(e) => {
+                        const status = e.target.value;
+                        if (status && confirm('Mark ' + student.name + ' as ' + status + '?'))
+                          void commit('/attendance', { student: student.id, classId, status });
+                      }}
+                    >
+                      <option value="">{recorded ? 'Recorded' : 'Mark...'}</option>
+                      {['Present', 'Absent', 'Late', 'On duty', 'Review pending'].map((status) => (
+                        <option key={status}>{status}</option>
+                      ))}
+                    </select>
+                  )}
                 </div>
               );
             })
           ) : (
             <p className="studio-description">
-              Ask the Principal to enroll students in this class.
+              {general
+                ? 'Students you mark present will appear here.'
+                : 'Ask the Principal to enroll students in this class.'}
             </p>
           )}
           <div className="roster-footnote">

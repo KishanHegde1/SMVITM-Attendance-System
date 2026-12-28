@@ -78,6 +78,7 @@ export interface Audit {
 export interface Store {
   version: 1;
   templates?: string[];
+  generalCount?: number | null;
   demoRevision?: number;
   users: User[];
   attendance: Attendance[];

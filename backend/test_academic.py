@@ -75,8 +75,17 @@ class Workflows(unittest.TestCase):
         with patch.object(a,"connect",connection), patch.dict(os.environ,FACE_TEMPLATE_KEY=Fernet.generate_key().decode()):
             c=dict(title="Science",code="SCI",room="A",days=list(range(7)),time="09:00",end="10:00",
                    facultyId=teacher,students=[student],kind="Lecture")
+            general = dict(classId="general", samples=[[0.1]*128]*3)
+            request(3,"/faces/self",dict(samples=general["samples"],consent=True))
+            self.assertEqual(request(1)["generalCount"],1)
+            request(3,"/scan",general,403)
+            self.assertFalse(request(1,"/scan",general)["duplicate"])
+            self.assertTrue(request(1,"/scan",general)["duplicate"])
+            self.assertEqual(request(3)["attendance"][0]["activity"],"General attendance")
+            request(3,"/faces/"+student+"/remove",{})
             request(1,"/classes",c,403)
             cid=request(0,"/classes",c)["id"]
+            request(1,"/scan",general,409)
             request(0,"/classes",c,409)
             self.assertFalse(request(4)["duties"])
             request(3,"/profile",dict(name="Test",phone="",semester="1",section="A",department="Science",code="S1",designation=""))
@@ -125,4 +134,4 @@ class Workflows(unittest.TestCase):
             request(0,"/classes/"+second+"/archive",{})
             request(0,"/classes/"+cid+"/archive",{})
             self.assertFalse(request(3)["duties"])
-            self.assertEqual(len(request(3)["attendance"]),2)
+            self.assertEqual(len(request(3)["attendance"]),3)
