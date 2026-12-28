@@ -10,7 +10,6 @@ import {
   ChevronRight,
   Cpu,
   Fingerprint,
-  LoaderCircle,
   Monitor,
   Pause,
   Radio,
@@ -24,13 +23,13 @@ import { useCampus } from './context';
 import { duties, initials, timeNow, today, uid } from './domain';
 import { CameraSession, cameraError } from './camera';
 import { detectFaces, loadFaceEngine } from './faceEngine';
-import { descriptorDistance, REQUIRED_STABLE_MATCHES } from './faceMatching';
+import { REQUIRED_STABLE_MATCHES } from './faceMatching';
 import { collegeRequest } from './auth';
 import './scanner.css';
 
 type CameraState = 'starting' | 'ready' | 'off' | 'error';
-type Operation = 'idle' | 'loading' | 'enrolling' | 'scanning';
-type ScanResult = { name: string; code: string; duplicate: boolean };
+type Operation = 'idle' | 'loading' | 'scanning';
+type ScanResult = { name: string; code: string; duplicate: boolean; timestamp: string };
 type Log = { id: string; time: string; text: string; kind: 'neutral' | 'success' | 'warning' };
 
 export default function AttendanceScanner() {
@@ -48,16 +47,21 @@ export default function AttendanceScanner() {
       (duty.substitute ?? duty.facultyId) === user.id &&
       ['Lecture', 'Laboratory'].includes(duty.kind),
   );
-  const [classId, setClassId] = useState(classes[0]?.id || '');
+  const [classId, setClassId] = useState(() => {
+    const day = new Date(today() + 'T12:00:00Z').getUTCDay();
+    const clock = timeNow();
+    const scheduled = classes.filter((c) => c.days.includes(day));
+    const current = scheduled.filter((c) => c.time <= clock && clock < c.end);
+    return current.length === 1 ? current[0].id : scheduled.length === 1 ? scheduled[0].id : '';
+  });
+  const autoStart = useRef(true);
   const students = store.users.filter(
     (s) =>
       s.active &&
       s.role === 'student' &&
       classes.find((c) => c.id === classId)?.students?.includes(s.id),
   );
-  const [studentId, setStudentId] = useState(students[0]?.id || '');
   const templates = store.templates || [];
-  const [consent, setConsent] = useState(false);
   const [result, setResult] = useState<ScanResult | null>(null);
   const [progress, setProgress] = useState(0);
   const [aspectRatio, setAspectRatio] = useState(16 / 9);
@@ -79,8 +83,8 @@ export default function AttendanceScanner() {
         ['Present', 'Late', 'On duty'].includes(record.status),
     ),
   );
-  const log = (text: string, kind: Log['kind'] = 'neutral') =>
-    setLogs((items) => [{ id: uid(), time: timeNow(), text, kind }, ...items].slice(0, 12));
+  const log = (text: string, kind: Log['kind'] = 'neutral', time = timeNow()) =>
+    setLogs((items) => [{ id: uid(), time, text, kind }, ...items].slice(0, 12));
 
   const stopCamera = useCallback(() => {
     taskRef.current++;
@@ -97,6 +101,7 @@ export default function AttendanceScanner() {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const startCamera = useCallback(async () => {
     const token = ++taskRef.current;
+    autoStart.current = true;
     setCamera('starting');
     setError('');
     setOperation('idle');
@@ -137,11 +142,11 @@ export default function AttendanceScanner() {
         void navigator.mediaDevices
           .enumerateDevices()
           .then((items) => {
-            if (mountedRef.current && token === taskRef.current)
+            if (mountedRef.current && videoRef.current?.srcObject === stream)
               setDevices(items.filter((d) => d.kind === 'videoinput'));
           })
           .catch(() => setDevices([]));
-        setStatus('Camera ready. Register a face, then start the scan.');
+        setStatus('Camera ready.');
       }
     } catch (cause) {
       if (!mountedRef.current || token !== taskRef.current) return;
@@ -166,6 +171,24 @@ export default function AttendanceScanner() {
     };
   }, [startCamera, stopCamera]);
 
+  useEffect(() => {
+    if (!autoStart.current || camera !== 'ready' || busy) return;
+    if (!classId) {
+      setStatus(
+        classes.length
+          ? 'Select a teaching session to start scanning.'
+          : 'No teaching sessions assigned.',
+      );
+      return;
+    }
+    if (!activeTemplates.length) {
+      setStatus('No registered faces in this class. Students can register through their profiles.');
+      return;
+    }
+    autoStart.current = false;
+    void scan();
+  }, [camera, classId, busy, activeTemplates.length, classes.length]);
+
   function stopScan() {
     taskRef.current++;
     setOperation('idle');
@@ -182,57 +205,6 @@ export default function AttendanceScanner() {
     setStatus('Preparing the local face models…');
     await loadFaceEngine();
     return mountedRef.current && token === taskRef.current;
-  }
-
-  async function enroll() {
-    const student = students.find((member) => member.id === studentId);
-    if (busy || camera !== 'ready' || !student || !consent) return;
-    const token = ++taskRef.current;
-    try {
-      if (!(await prepare(token))) return;
-      setOperation('enrolling');
-      setStatus('Keep one face in view. Capturing three samples…');
-      const descriptors: Float32Array[] = [];
-      for (let i = 0; i < 3; i++) {
-        if (token !== taskRef.current || !videoRef.current) return;
-        const faces = await detectFaces(videoRef.current);
-        if (token !== taskRef.current || !mountedRef.current) return;
-        if (faces.length !== 1)
-          throw new Error(
-            faces.length
-              ? 'More than one face is visible. Keep only the student being registered in the frame.'
-              : 'No clear face found. Face the camera in good light, then try again.',
-          );
-        const descriptor = new Float32Array(faces[0].descriptor);
-        if (descriptors[0] && descriptorDistance(descriptors[0], descriptor) > 0.4)
-          throw new Error('The samples changed too much. Keep your face steady and try again.');
-        descriptors.push(descriptor);
-        setProgress(i + 1);
-        await new Promise((resolve) => setTimeout(resolve, 200));
-      }
-      if (token !== taskRef.current || !mountedRef.current) return;
-      if (
-        !(await commit('/faces', {
-          student: studentId,
-          classId,
-          consent,
-          samples: descriptors.map((d) => Array.from(d)),
-        }))
-      )
-        throw Error('Registration failed. Check for an existing template or missing server key.');
-      setOperation('idle');
-      setProgress(0);
-      setConsent(false);
-      setStatus(student.name + ' is registered. Start the scan when ready.');
-      log(`Face template registered · ${student.name}`, 'success');
-    } catch (cause) {
-      if (token !== taskRef.current || !mountedRef.current) return;
-      setOperation('idle');
-      setProgress(0);
-      setError(
-        cause instanceof Error ? cause.message : 'Face registration failed. Please try again.',
-      );
-    }
   }
 
   async function scan() {
@@ -278,14 +250,31 @@ export default function AttendanceScanner() {
               setProgress(0);
               continue;
             }
-            const student = students.find((s) => s.id === match.student)!;
-            setResult({ name: student.name, code: student.code, duplicate: match.duplicate });
-            setStatus(
-              match.duplicate
-                ? 'Already recorded for this class.'
-                : 'Student present. Attendance saved.',
-            );
-            log(student.name + ' - Present', 'success');
+            const student = students.find((s) => s.id === match.student);
+            if (!student) {
+              void refresh();
+              throw new Error('Class list changed. Check the attendance record.');
+            }
+            const timestamp =
+              new Intl.DateTimeFormat('en-IN', {
+                timeZone: 'Asia/Kolkata',
+                day: '2-digit',
+                month: 'short',
+                year: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+                hour12: true,
+              }).format(new Date(match.recordedAt)) + ' IST';
+            setResult({
+              name: student.name,
+              code: student.code,
+              duplicate: match.duplicate,
+              timestamp,
+            });
+            const summary = student.name + (match.duplicate ? ' already present' : ' present');
+            setStatus(summary + ' · ' + timestamp);
+            log(summary, 'success', timestamp.split(', ').slice(-1)[0]);
             void refresh();
             setOperation('idle');
             return;
@@ -461,7 +450,7 @@ export default function AttendanceScanner() {
                   <p>
                     {camera === 'starting'
                       ? 'Allow camera access when your browser asks.'
-                      : 'Open your camera to register a face and start scanning.'}
+                      : 'Open your camera to start scanning.'}
                   </p>
                   {camera !== 'starting' && (
                     <button className="studio-button" onClick={() => void startCamera()}>
@@ -485,9 +474,7 @@ export default function AttendanceScanner() {
                 </div>
                 <div className="frame-guide">
                   <ScanFace size={18} />
-                  {operation === 'enrolling'
-                    ? 'Keep still for registration'
-                    : 'Position one face inside the frame'}
+                  Position one face inside the frame
                 </div>
               </>
             )}
@@ -498,15 +485,12 @@ export default function AttendanceScanner() {
                 </span>
                 <div>
                   <small>REGISTERED FACE MATCHED</small>
-                  <h2>Student present</h2>
+                  <h2>{result.duplicate ? 'Already present' : 'Student present'}</h2>
                   <p>
-                    {result.name} <span>·</span> {result.code}
+                    {result.name}
+                    {result.code && ' · ' + result.code}
                   </p>
-                  <small>
-                    {result.duplicate
-                      ? 'Already recorded today · No duplicate created'
-                      : 'Attendance saved'}
-                  </small>
+                  <small>{result.timestamp}</small>
                 </div>
                 <button
                   aria-label="Dismiss match result"
@@ -593,13 +577,17 @@ export default function AttendanceScanner() {
                 value={classId}
                 disabled={busy}
                 onChange={(e) => {
+                  autoStart.current = true;
+                  setError('');
+                  setFaceBox(null);
+                  setProgress(0);
                   setClassId(e.target.value);
-                  setStudentId(classes.find((c) => c.id === e.target.value)?.students?.[0] || '');
-                  setConsent(false);
                   setResult(null);
                 }}
               >
-                {!classes.length && <option value="">No teaching sessions assigned</option>}
+                <option value="" disabled>
+                  {classes.length ? 'Select a class' : 'No teaching sessions assigned'}
+                </option>
                 {classes.map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.title} ({item.time})
@@ -614,7 +602,6 @@ export default function AttendanceScanner() {
                 disabled={busy}
                 onChange={(e) => {
                   setSource(e.target.value);
-                  setConsent(false);
                 }}
               >
                 <option value="">Default camera</option>
@@ -637,77 +624,12 @@ export default function AttendanceScanner() {
               </div>
             </div>
           </section>
-          <section className="studio-panel">
-            <div className="studio-panel-heading">
-              <span className="studio-section-number">02</span>
-              <h2>Register a student</h2>
-              <Fingerprint size={17} />
-            </div>
-            <p className="studio-description">
-              Select an enrolled student and capture three samples with their permission.
-            </p>
-            <label className="studio-field">
-              Registered student
-              <select
-                value={studentId}
-                disabled={busy}
-                onChange={(e) => {
-                  setStudentId(e.target.value);
-                  setConsent(false);
-                }}
-              >
-                {!students.length && <option value="">No students in this class</option>}
-                {students.map((student) => (
-                  <option value={student.id} key={student.id}>
-                    {student.name} · {student.code}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="scanner-consent">
-              <input
-                type="checkbox"
-                checked={consent}
-                disabled={busy}
-                onChange={(e) => setConsent(e.target.checked)}
-              />
-              <span>
-                The student consents to storing an encrypted face template for attendance for up to
-                180 days.
-              </span>
-            </label>
-            <button
-              className="studio-button register-button"
-              onClick={() => void enroll()}
-              disabled={
-                camera !== 'ready' ||
-                busy ||
-                !studentId ||
-                !consent ||
-                templates.includes(studentId)
-              }
-            >
-              {operation === 'enrolling' || operation === 'loading' ? (
-                <LoaderCircle className="spin" size={16} />
-              ) : (
-                <Fingerprint size={16} />
-              )}{' '}
-              {templates.includes(studentId) ? 'Already registered' : 'Register face'}
-            </button>
-            <div className="template-privacy">
-              <ShieldCheck size={14} />
-              <p>
-                Only numerical face descriptors are sent to the server. Students can delete their
-                template in Profile. No photos are uploaded.
-              </p>
-            </div>
-          </section>
         </aside>
       </div>
       <div className="studio-bottom-grid">
         <section className="studio-panel roster-panel">
           <div className="studio-panel-heading">
-            <span className="studio-section-number">03</span>
+            <span className="studio-section-number">02</span>
             <h2>Student roster</h2>
             <span className="studio-count">{students.length}</span>
           </div>
@@ -732,7 +654,7 @@ export default function AttendanceScanner() {
                   <span
                     className={`template-status ${enrolled ? 'enrolled' : ''}`}
                     title={
-                      enrolled ? 'Registered face template' : 'Register a face template to scan'
+                      enrolled ? 'Registered face template' : 'No face template on file'
                     }
                   >
                     <Fingerprint size={14} />

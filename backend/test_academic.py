@@ -87,8 +87,11 @@ class Workflows(unittest.TestCase):
             request(1,"/faces",face)
             request(1,"/faces",face,409)
             self.assertEqual(request(3)["templates"],[student])
-            self.assertFalse(request(1,"/scan",face)["duplicate"])
-            self.assertTrue(request(1,"/scan",face)["duplicate"])
+            first = request(1,"/scan",face)
+            repeat = request(1,"/scan",face)
+            self.assertFalse(first["duplicate"])
+            self.assertTrue(repeat["duplicate"])
+            self.assertEqual(first["recordedAt"], repeat["recordedAt"])
             self.assertFalse(request(4)["attendance"])
             self.assertFalse(request(2)["attendance"])
             record=request(3)["attendance"][0]

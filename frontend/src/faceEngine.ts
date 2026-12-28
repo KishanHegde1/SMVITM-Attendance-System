@@ -1,7 +1,7 @@
 import type * as FaceApi from '@vladmandic/face-api';
 let loading: Promise<typeof FaceApi> | null = null;
 
-/** Lazy-load recognition only when the lecturer explicitly registers or scans a face. */
+/** Lazy-load recognition for student registration and lecturer scans. */
 export function loadFaceEngine() {
   if (!loading) {
     loading = (async () => {

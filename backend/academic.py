@@ -302,16 +302,17 @@ Status = Literal["Present","Late","Absent","Review pending","On duty"]
 
 def record(db,user,cid,student,subject,status,method):
     row = db.execute("""INSERT INTO student_attendance(student,class_id,marked_by,status,method)
-        VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING id""",
+        VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING id, recorded_at""",
         (student,cid,user["id"],status,method)).fetchone()
     if row:
         audit(db,user,"Student attendance: "+method,row["id"])
         notify(db,student,"Attendance recorded",f"{subject}: {status}")
     else:
-        existing = db.execute("""SELECT status FROM student_attendance WHERE student=%s AND class_id=%s
+        existing = db.execute("""SELECT status, recorded_at FROM student_attendance WHERE student=%s AND class_id=%s
             AND day=(now() AT TIME ZONE 'Asia/Kolkata')::date""",(student,cid)).fetchone()
         check(existing and existing["status"]==status,"review_required",409)
-    return {"student":student,"duplicate":not row}
+    saved = row or existing
+    return {"student":student, "duplicate":not row, "recordedAt":saved["recorded_at"].astimezone(IST)}
 
 
 def scheduled(session):
@@ -319,7 +320,7 @@ def scheduled(session):
 
 
 @router.post("/scan")
-def scan(p: Samples,user=Depends(actor),db=Depends(transaction)):
+def scan(p: Samples,user=Depends(actor),db=Depends(transaction, scope="function")):
     session,roster = authorized_class(db,user,p.classId)
     scheduled(session)
     validate_samples(p.samples)
