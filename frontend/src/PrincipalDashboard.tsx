@@ -1,4 +1,4 @@
-import { usePeople, labels } from './People';
+import { usePeople } from './People';
 import AccessRequests from './AccessRequests';
 import { useState } from 'react';
 import {
@@ -11,9 +11,9 @@ import {
   GraduationCap,
   ShieldCheck,
 } from 'lucide-react';
-import { Panel, Empty, TextLink } from './components';
+import { Panel, TextLink } from './components';
 import { useCampus } from './context';
-import { dateLabel, initials, today } from './domain';
+import { dateLabel, today } from './domain';
 import { attendanceSummary, recentDates, recordsForRole } from './principalAttendance';
 import { downloadCsv } from './Views';
 
@@ -28,7 +28,7 @@ export default function PrincipalDashboard() {
   const reviewCount = recordsForRole(store, 'student').filter(
     (r) => r.status === 'Review pending',
   ).length;
-  const { rows: members, load, state } = usePeople();
+  const { rows: members, load } = usePeople();
   const displayRate = (rate: number | null) => (rate === null ? '—' : `${rate}%`);
   const series = Array.from({ length: Math.min(7, period) }, (_, i) => {
     const slice = dates.slice(
@@ -43,6 +43,22 @@ export default function PrincipalDashboard() {
       students: attendanceSummary(students.filter((r) => r.date >= first && r.date <= last)),
     };
   });
+  const roster = store.users.filter(
+    (u) => u.active && u.role === 'student' && u.department && u.code,
+  );
+  const seen = new Set(
+    store.attendance
+      .filter((r) => r.date === today() && ['Present', 'Late', 'On duty'].includes(r.status))
+      .map((r) => r.userId),
+  );
+  const count = roster.filter((u) => seen.has(u.id)).length;
+  const percentage = (a: number, b: number) => (b ? Math.round((1000 * a) / b) / 10 + '%' : '—');
+  const groups = Array.from(new Set(roster.map((u) => u.department)))
+    .sort()
+    .map((dept) => {
+      const group = roster.filter((u) => u.department === dept);
+      return { dept, total: group.length, present: group.filter((u) => seen.has(u.id)).length };
+    });
   const metrics = [
     {
       label: 'Active lecturers',
@@ -52,14 +68,14 @@ export default function PrincipalDashboard() {
     },
     {
       label: 'Active students',
-      value: members.filter((u) => u.status === 'Active' && u.role === 'student').length,
+      value: roster.length,
       note: 'Enrolled members',
       icon: GraduationCap,
     },
     {
-      label: 'Student attendance',
-      value: displayRate(summary.rate),
-      note: `${summary.total} reviewed class records`,
+      label: 'Attendance today',
+      value: percentage(count, roster.length),
+      note: count + ' of ' + roster.length + ' students present',
       icon: ClipboardCheck,
     },
     {
@@ -228,55 +244,36 @@ export default function PrincipalDashboard() {
 
       <div className="principal-bottom-grid">
         <Panel
-          title="Campus members"
-          subtitle="College directory"
-          action={<TextLink onClick={() => navigate('people')}>Manage people</TextLink>}
+          title="Department attendance today"
+          subtitle="Each student counts once, even across several classes."
+          action={<TextLink onClick={() => navigate('reports')}>All reports</TextLink>}
         >
-          {state !== 'ready' ? (
-            <p>{state === 'loading' ? 'Loading directory...' : 'Directory unavailable'}</p>
-          ) : members.length ? (
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Member</th>
-                    <th>Role</th>
-                    <th>Access</th>
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Department</th>
+                  <th>Students</th>
+                  <th>Present</th>
+                  <th>Attendance</th>
+                </tr>
+              </thead>
+              <tbody>
+                {groups.map((g) => (
+                  <tr key={g.dept}>
+                    <td>{g.dept}</td>
+                    <td>{g.total}</td>
+                    <td>{g.present}</td>
+                    <td>
+                      <b>{percentage(g.present, g.total)}</b>
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {members.slice(0, 6).map((member) => {
-                    return (
-                      <tr key={member.email}>
-                        <td>
-                          <div className="member-cell">
-                            <span
-                              className={`avatar small ${member.role === 'student' ? 'student-avatar' : ''}`}
-                            >
-                              {initials(member.name)}
-                            </span>
-                            <div>
-                              <b>{member.name}</b>
-                              <small className="table-subtext">{member.email}</small>
-                            </div>
-                          </div>
-                        </td>
-                        <td>{labels[member.role]}</td>
-                        <td>{member.status}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <Empty title="No active members" text="Add a lecturer or student from People." />
-          )}
+                ))}
+              </tbody>
+            </table>
+          </div>
           <div className="table-footer">
-            Showing {Math.min(members.length, 6)} of {members.length} members ·{' '}
-            <button className="text-link" onClick={() => navigate('attendance')}>
-              Open student attendance <ArrowUpRight size={14} />
-            </button>
+            Overall · {count} of {roster.length} present · {percentage(count, roster.length)}
           </div>
         </Panel>
         <section className="principal-action-card">

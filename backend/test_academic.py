@@ -164,3 +164,32 @@ class Reporting(unittest.TestCase):
         with ZipFile(BytesIO(data)) as book:
             self.assertNotIn(b"<f>",book.read("xl/worksheets/sheet1.xml"))
             self.assertIn(b"=1+1",book.read("xl/sharedStrings.xml"))
+
+    def test_daily_status_and_anonymous_export(self):
+        from .reports import daily_status, Filters, workbook, scope
+        from io import BytesIO
+        from zipfile import ZipFile
+        row=dict(day="2026-01-01",name="Private student",department="EC",total=20,
+                 attended=13,absent=4,pending=1,unmarked=2,rate=65)
+        for status in ("Present","Pending","Absent","Not marked"):
+            self.assertEqual(daily_status(row),status)
+            if status=="Present": row["attended"]=0
+            elif status=="Pending": row["pending"]=0
+            elif status=="Absent": row["absent"]=0
+        filters=Filters(start=row["day"],end=row["day"])
+        row.update(attended=13,pending=1,absent=4)
+        with ZipFile(BytesIO(workbook([row],filters,"EC",True))) as book:
+            self.assertNotIn(b"Private student",book.read("xl/sharedStrings.xml"))
+        filters.student=uuid4()
+        with self.assertRaises(a.HTTPException):
+            scope(filters,{"role":"admin"})
+
+    def test_reused_face_sample_blocked(self):
+        from unittest.mock import MagicMock
+        db=MagicMock()
+        sample=[0.1]*128
+        other=[0.134]*128
+        with patch.object(a,"cipher"),patch.object(a,"templates",return_value=[(uuid4(),[sample]*3)]):
+            with self.assertRaises(a.HTTPException) as err:
+                a.save_template(db,{},uuid4(),[other,other,sample])
+            self.assertEqual(err.exception.status_code,409)

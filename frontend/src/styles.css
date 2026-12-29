@@ -3659,3 +3659,6 @@ tbody tr:hover {
  .report-sheet table{min-width:0;width:100%}
  .report-sheet td,.report-sheet th{white-space:normal;overflow-wrap:anywhere}
 }
+
+.daily-tabs{display:flex;flex-wrap:wrap;gap:8px;padding:0 20px 16px}
+@media print{.daily-tabs{display:none}}

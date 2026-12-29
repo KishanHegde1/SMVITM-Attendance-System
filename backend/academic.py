@@ -302,7 +302,7 @@ def save_template(db, user, student, samples):
     db.execute("LOCK TABLE student_face_templates IN SHARE ROW EXCLUSIVE MODE")
     db.execute("DELETE FROM student_face_templates WHERE expires_at<=now()")
     for uid,ts in templates(db,key):
-        check(uid!=student and all(sum(dist(s,t) for t in ts)/3>=0.48 for s in samples),
+        check(uid!=student and all(dist(s,t)>=0.48 for s in samples for t in ts),
               "already_enrolled",409)
     data = key.encrypt(json.dumps(dict(student=str(student),samples=samples)).encode())
     db.execute("""INSERT INTO student_face_templates(student,encrypted_samples,enrolled_by)

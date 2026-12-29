@@ -927,6 +927,9 @@ export function NotificationsView() {
 }
 
 type ReportRow = {
+  day: string;
+  unmarked: number;
+  status: string;
   id: string;
   name: string;
   code: string;
@@ -940,14 +943,16 @@ type ReportRow = {
   rate: number | null;
 };
 export function ReportsView() {
-  const { user, store, toast } = useCampus();
+  const { user, toast } = useCampus();
   const principal = user.role === 'admin';
   const now = today();
-  const [start, setStart] = useState(now.slice(0, 7) + '-01');
+  const [start, setStart] = useState(now);
   const [end, setEnd] = useState(now);
-  const [period, setPeriod] = useState('This month');
+  const [period, setPeriod] = useState('Today');
   const [dept, setDept] = useState(principal ? '' : user.department);
   const [semester, setSemester] = useState('');
+  const [status, setStatus] = useState('');
+  const daily = start === end;
   const [student, setStudent] = useState('');
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -981,7 +986,30 @@ export function ReportsView() {
   }, [key, invalid, revision]);
   const current = !invalid && result?.key === key ? result : undefined;
   const all = current?.rows || [];
-  const rows = student ? all.filter((r) => r.id === student) : all;
+  const selected = student ? all.filter((r) => r.id === student) : all;
+  const rows = daily && status ? selected.filter((r) => r.status === status) : selected;
+  const present = rows.reduce((sum, r) => sum + r.attended, 0);
+  const rate = (r: ReportRow) => (r.rate === null ? '' : r.rate + '%');
+  const headers = [
+    'Date (IST)',
+    'Department',
+    'Students',
+    'Present',
+    'Absent',
+    'Pending',
+    'Not marked',
+    'Attendance',
+  ];
+  const values = (r: ReportRow) => [
+    r.day,
+    r.department,
+    r.total,
+    r.attended,
+    r.absent,
+    r.pending,
+    r.unmarked,
+    rate(r) || '—',
+  ];
   const total = rows.reduce((a, r) => a + r.total, 0);
   const filename =
     'SMVITM-' +
@@ -1009,6 +1037,7 @@ export function ReportsView() {
       const file = await reportWorkbook({
         ...JSON.parse(key),
         student: student || null,
+        status: daily && status ? status : null,
         format: 'xlsx',
       });
       downloadFile(filename + '.xlsx', file);
@@ -1018,12 +1047,12 @@ export function ReportsView() {
       setBusy(false);
     }
   }
-  const audit = store.audit.slice(0, 20);
+
   return (
     <>
       <Heading
         eyebrow={principal ? 'PRINCIPAL / REPORTS' : 'LECTURER / REPORTS'}
-        title="Student attendance reports"
+        title={principal ? 'Department attendance' : 'Student attendance reports'}
         text={
           principal
             ? 'Review attendance across departments and semesters.'
@@ -1037,36 +1066,43 @@ export function ReportsView() {
           className="button secondary"
           disabled={!rows.length}
           onClick={() =>
-            downloadCsv(filename + '.csv', [
-              [
-                'Name',
-                'USN',
-                'Department',
-                'Semester',
-                'Section',
-                'From (IST)',
-                'To (IST)',
-                'Recorded',
-                'Attended',
-                'Absent',
-                'Pending',
-                'Attendance',
-              ],
-              ...rows.map((r) => [
-                r.name,
-                r.code,
-                r.department,
-                r.semester,
-                r.section,
-                start,
-                end,
-                r.total,
-                r.attended,
-                r.absent,
-                r.pending,
-                r.rate === null ? '' : r.rate + '%',
-              ]),
-            ])
+            downloadCsv(
+              filename + '.csv',
+              principal
+                ? [['Semester', ...headers], ...rows.map((r) => [semester || 'All', ...values(r)])]
+                : [
+                    [
+                      'Name',
+                      'USN',
+                      'Department',
+                      'Semester',
+                      'Section',
+                      ...(daily ? ['Daily status'] : []),
+                      'From (IST)',
+                      'To (IST)',
+                      'Recorded',
+                      'Attended',
+                      'Absent',
+                      'Pending',
+                      'Attendance',
+                    ],
+                    ...rows.map((r) => [
+                      r.name,
+                      r.code,
+                      r.department,
+                      r.semester,
+                      r.section,
+                      ...(daily ? [r.status] : []),
+                      start,
+                      end,
+                      r.total,
+                      r.attended,
+                      r.absent,
+                      r.pending,
+                      r.rate === null ? '' : r.rate + '%',
+                    ]),
+                  ],
+            )
           }
         >
           <ArrowDownToLine size={16} />
@@ -1124,17 +1160,19 @@ export function ReportsView() {
                 ))}
               </select>
             </label>
-            <label className="form-field">
-              Student
-              <select value={student} onChange={(e) => setStudent(e.target.value)}>
-                <option value="">All students</option>
-                {all.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.name} · {r.code}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {!principal && (
+              <label className="form-field">
+                Student
+                <select value={student} onChange={(e) => setStudent(e.target.value)}>
+                  <option value="">All students</option>
+                  {all.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name} · {r.code}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label className="form-field">
               Period
               <select value={period} onChange={(e) => range(e.target.value)}>
@@ -1180,28 +1218,74 @@ export function ReportsView() {
               Refresh report
             </button>
           </div>
+          {!principal && daily && (
+            <div className="daily-tabs" aria-label="Daily attendance filters">
+              {['', 'Present', 'Absent', 'Pending', 'Not marked'].map((v) => (
+                <button
+                  key={v}
+                  className={'button ' + (status === v ? 'primary' : 'secondary')}
+                  aria-pressed={status === v}
+                  onClick={() => setStatus(v)}
+                >
+                  {v || 'All'} (
+                  {v ? selected.filter((r) => r.status === v).length : selected.length})
+                </button>
+              ))}
+            </div>
+          )}
           <div className="table-footer" role="status">
             {invalid
-              ? 'Choose both dates. The start date must be on or before the end date.'
+              ? 'Choose a valid start and end date.'
               : !current
-                ? 'Loading attendance…'
+                ? 'Loading attendance...'
                 : current.error
-                  ? 'Could not load records. Refresh the report to retry.'
+                  ? 'Could not load records. Refresh to retry.'
                   : !rows.length
-                    ? 'No students match these filters.'
-                    : rows.length +
-                      ' students · ' +
-                      total +
-                      ' records' +
-                      (!total ? ' · No attendance recorded for these dates.' : '')}
+                    ? 'No matching attendance data.'
+                    : principal
+                      ? daily
+                        ? 'Overall attendance: ' +
+                          (total ? ((present * 100) / total).toFixed(1) + '%' : '—') +
+                          ' · ' +
+                          present +
+                          ' of ' +
+                          total +
+                          ' students present'
+                        : 'Daily results for dates with attendance records.'
+                      : rows.length + ' students · ' + total + ' records'}
           </div>
-          {!!rows.length && (
+          {!!rows.length && principal && (
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    {headers.map((h) => (
+                      <th key={h}>{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((r) => (
+                    <tr key={r.day + r.department}>
+                      {values(r).map((v, i) => (
+                        <td key={i}>
+                          {i === 7 ? <Badge tone={r.total ? 'green' : 'gray'}>{v}</Badge> : v}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {!!rows.length && !principal && (
             <div className="table-scroll">
               <table>
                 <thead>
                   <tr>
                     {[
                       'Student / USN',
+                      ...(daily ? ['Daily status'] : []),
                       'Department',
                       'Sem / Section',
                       'Recorded',
@@ -1221,6 +1305,11 @@ export function ReportsView() {
                         <b>{r.name}</b>
                         <small className="table-subtext">{r.code}</small>
                       </td>
+                      {daily && (
+                        <td>
+                          <Status value={r.status} />
+                        </td>
+                      )}
                       <td>{r.department || '—'}</td>
                       <td>
                         {r.semester || '—'} / {r.section || '—'}
@@ -1241,42 +1330,14 @@ export function ReportsView() {
             </div>
           )}
           <div className="table-footer">
-            Includes class and general attendance. Late and on duty count as attended. Pending
-            entries and unmarked days do not affect the rate. Semester and section reflect the
-            current profile.
+            {principal
+              ? 'Each student counts once per day. Attendance is the number present divided by all active students in the selected group.'
+              : 'Daily status counts a student as present if they attended at least once. The rate uses reviewed class and general records.'}{' '}
+            Late and on duty count as present. Unmarked students are not automatically absent. The
+            roster and semester reflect current profiles.
           </div>
         </Panel>
       </section>
-      {principal && (
-        <Panel
-          title="Activity & audit trail"
-          subtitle="Decisions and changes, with the context that matters."
-          className="audit-panel"
-        >
-          {audit.length ? (
-            <div className="audit-list">
-              {audit.map((a) => (
-                <div key={a.id}>
-                  <span className="audit-dot" />
-                  <div>
-                    <h3>{a.action}</h3>
-                    <p>{a.detail}</p>
-                    <small>
-                      {store.users.find((u) => u.id === a.actor)?.name} ·{' '}
-                      {new Date(a.date).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST
-                    </small>
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <Empty
-              title="A clear trail starts here"
-              text="Profile changes, check-ins, attendance corrections, and approval decisions will appear here."
-            />
-          )}
-        </Panel>
-      )}
     </>
   );
 }
