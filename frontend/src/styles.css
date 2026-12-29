@@ -3643,3 +3643,19 @@ tbody tr:hover {
     break-inside: avoid;
   }
 }
+
+.report-filters {
+ display:grid;
+ grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));
+ align-items:end;
+ gap:16px;
+ padding:20px;
+}
+.report-filters .form-field,.report-filters select,.report-filters input{min-width:0;width:100%}
+.report-filters select:disabled{opacity:1;background:var(--soft);color:var(--muted)}
+@media print{
+ .report-filters{display:none}
+ .report-sheet .table-scroll{overflow:visible}
+ .report-sheet table{min-width:0;width:100%}
+ .report-sheet td,.report-sheet th{white-space:normal;overflow-wrap:anywhere}
+}

@@ -5,3 +5,4 @@ psycopg[binary]==3.3.10
 PyJWT[crypto]==2.15.1
 httpx==0.29.0
 psycopg-pool==3.3.4
+XlsxWriter==3.3.7

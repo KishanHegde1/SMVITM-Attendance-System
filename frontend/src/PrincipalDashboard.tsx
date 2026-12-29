@@ -100,6 +100,9 @@ export default function PrincipalDashboard() {
           <p>Welcome, {user.name}. A clear view of the people behind your campus.</p>
         </div>
         <div className="heading-actions">
+          <button className="button primary" onClick={() => navigate('reports')}>
+            Student reports
+          </button>
           <button className="button secondary" onClick={exportOverview}>
             <ArrowDownToLine size={16} />
             Export overview

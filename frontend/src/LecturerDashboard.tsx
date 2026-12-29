@@ -73,9 +73,9 @@ export default function LecturerDashboard() {
       color: 'amber',
     },
     {
-      title: 'My reports',
-      note: 'Lecturer attendance',
-      tag: 'COMING SOON',
+      title: 'Student reports',
+      note: 'Semester and date filters',
+      tag: 'REPORTS',
       icon: BarChart3,
       page: 'reports' as const,
       color: 'cyan',

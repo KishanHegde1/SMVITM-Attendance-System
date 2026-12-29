@@ -1,5 +1,5 @@
 import { ClassEditor } from './academic';
-import { collegeRequest } from './auth';
+import { collegeRequest, reportWorkbook } from './auth';
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   ArrowDownToLine,
@@ -60,7 +60,10 @@ export function Heading({
   );
 }
 export function downloadCsv(name: string, rows: unknown[][]) {
-  const url = URL.createObjectURL(new Blob([makeCsv(rows)], { type: 'text/csv;charset=utf-8;' }));
+  downloadFile(name, new Blob([makeCsv(rows)], { type: 'text/csv;charset=utf-8;' }));
+}
+function downloadFile(name: string, file: Blob) {
+  const url = URL.createObjectURL(file);
   const link = document.createElement('a');
   link.href = url;
   link.download = name;
@@ -683,7 +686,7 @@ function AcademicProfile() {
         minLength={required ? 2 : undefined}
         maxLength={key === 'name' ? 60 : 100}
         value={String(draft[key])}
-        disabled={!editing || key==='department' || key==='code'}
+        disabled={!editing || key === 'department' || key === 'code'}
         onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
       />
     </label>
@@ -923,195 +926,357 @@ export function NotificationsView() {
   );
 }
 
+type ReportRow = {
+  id: string;
+  name: string;
+  code: string;
+  department: string;
+  semester: string;
+  section: string;
+  total: number;
+  attended: number;
+  absent: number;
+  pending: number;
+  rate: number | null;
+};
 export function ReportsView() {
-  const { store, user, toast } = useCampus();
-  const [period, setPeriod] = useState('Monthly');
-  const [member, setMember] = useState('all');
-  if (user.role === 'lecturer')
-    return (
-      <Heading
-        eyebrow="REPORTS"
-        title="Lecturer attendance"
-        text="Updates are in progress. Lecturer attendance is coming soon."
-      />
-    );
-  const start = new Date(`${today()}T12:00:00`);
-  if (period === 'Weekly') start.setDate(start.getDate() - 6);
-  else if (period === 'Monthly') start.setDate(1);
-  else if (period === 'Semester') {
-    start.setDate(1);
-    start.setMonth(start.getMonth() >= 6 ? 6 : 0);
-  } else if (period === 'Annual') {
-    start.setDate(1);
-    start.setMonth(0);
-  }
-  const startString = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-${String(start.getDate()).padStart(2, '0')}`;
-  const records = recordsForRole(store, 'student').filter(
-    (a) =>
-      (user.role === 'admin' ? member === 'all' || a.userId === member : a.userId === user.id) &&
-      a.date >= startString &&
-      a.date <= today(),
-  );
-  const attendanceUsers = store.users.filter(
-    (u) =>
-      u.role === 'student' &&
-      (user.role === 'admin' ? member === 'all' || u.id === member : u.id === user.id),
-  );
-  const rows = attendanceUsers.map((u) => {
-    const data = records.filter((a) => a.userId === u.id);
-    const present = data.filter((a) => ['Present', 'Late', 'On duty'].includes(a.status)).length;
-    const verified = data.filter((a) => a.status !== 'Review pending').length;
-    return {
-      user: u,
-      total: data.length,
-      present,
-      absent: data.filter((a) => a.status === 'Absent').length,
-      pending: data.filter((a) => a.status === 'Review pending').length,
-      rate: verified ? `${Math.round((present / verified) * 1000) / 10}%` : '—',
-    };
+  const { user, store, toast } = useCampus();
+  const principal = user.role === 'admin';
+  const now = today();
+  const [start, setStart] = useState(now.slice(0, 7) + '-01');
+  const [end, setEnd] = useState(now);
+  const [period, setPeriod] = useState('This month');
+  const [dept, setDept] = useState(principal ? '' : user.department);
+  const [semester, setSemester] = useState('');
+  const [student, setStudent] = useState('');
+  const [revision, setRevision] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [departments, setDepartments] = useState<string[]>([]);
+  const [result, setResult] = useState<{ key: string; rows: ReportRow[]; error?: boolean }>();
+  const invalid = !start || !end || start > end;
+  const department = principal ? dept : user.department;
+  const key = JSON.stringify({
+    start,
+    end,
+    department: department || null,
+    semester: semester ? Number(semester) : null,
   });
-  const audit = store.audit
-    .filter((a) => user.role === 'admin' || a.actor === user.id)
-    .slice(0, 20);
+  useEffect(() => {
+    if (invalid) return;
+    let active = true;
+    setResult(undefined);
+    collegeRequest('/academic/reports', JSON.parse(key))
+      .then((data) => {
+        if (active) {
+          setDepartments(data.departments);
+          setResult({ key, rows: data.rows });
+        }
+      })
+      .catch(() => {
+        if (active) setResult({ key, rows: [], error: true });
+      });
+    return () => {
+      active = false;
+    };
+  }, [key, invalid, revision]);
+  const current = !invalid && result?.key === key ? result : undefined;
+  const all = current?.rows || [];
+  const rows = student ? all.filter((r) => r.id === student) : all;
+  const total = rows.reduce((a, r) => a + r.total, 0);
+  const filename =
+    'SMVITM-' +
+    (department || 'All').replace(/[^A-Za-z0-9]+/g, '-') +
+    '-Sem' +
+    (semester || 'All') +
+    '-' +
+    start +
+    '-to-' +
+    end;
+  function range(value: string) {
+    setPeriod(value);
+    if (value === 'Custom') return;
+    setEnd(now);
+    const d = new Date(now + 'T00:00:00Z');
+    if (value === 'Last 7 days') d.setUTCDate(d.getUTCDate() - 6);
+    if (value === 'This month') d.setUTCDate(1);
+    if (value === 'This year') d.setUTCMonth(0, 1);
+    if (value === 'Current half-year') d.setUTCMonth(d.getUTCMonth() < 6 ? 0 : 6, 1);
+    setStart(d.toISOString().slice(0, 10));
+  }
+  async function excel() {
+    setBusy(true);
+    try {
+      const file = await reportWorkbook({
+        ...JSON.parse(key),
+        student: student || null,
+        format: 'xlsx',
+      });
+      downloadFile(filename + '.xlsx', file);
+    } catch {
+      toast('Unable to export Excel. Refresh and try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  const audit = store.audit.slice(0, 20);
   return (
     <>
       <Heading
-        eyebrow="THE BIGGER PICTURE"
-        title="Reports & insights"
-        text="Make your records useful. Filter, review, and take them with you."
+        eyebrow={principal ? 'PRINCIPAL / REPORTS' : 'LECTURER / REPORTS'}
+        title="Student attendance reports"
+        text={
+          principal
+            ? 'Review attendance across departments and semesters.'
+            : 'Student records for ' + department + ' only.'
+        }
       >
-        <button className="button secondary" onClick={() => window.print()}>
-          <FileText size={16} />
-          Print / save PDF
+        <button className="button secondary" disabled={!rows.length} onClick={() => window.print()}>
+          <FileText size={16} /> Print / PDF
         </button>
         <button
-          className="button primary"
-          onClick={() => {
-            downloadCsv(`smvitm-${period.toLowerCase()}-report.csv`, [
-              ['Attendance report', `${startString} to ${today()}`],
+          className="button secondary"
+          disabled={!rows.length}
+          onClick={() =>
+            downloadCsv(filename + '.csv', [
               [
                 'Name',
-                'ID',
+                'USN',
+                'Department',
+                'Semester',
+                'Section',
+                'From (IST)',
+                'To (IST)',
                 'Recorded',
-                'Present or on duty',
+                'Attended',
                 'Absent',
                 'Pending',
-                'Attendance rate',
+                'Attendance',
               ],
               ...rows.map((r) => [
-                r.user.name,
-                r.user.code,
+                r.name,
+                r.code,
+                r.department,
+                r.semester,
+                r.section,
+                start,
+                end,
                 r.total,
-                r.present,
+                r.attended,
                 r.absent,
                 r.pending,
-                r.rate,
+                r.rate === null ? '' : r.rate + '%',
               ]),
-            ]);
-            toast('Report downloaded as CSV.');
-          }}
+            ])
+          }
         >
           <ArrowDownToLine size={16} />
-          Export report
+          CSV
+        </button>
+        <button className="button primary" disabled={!rows.length || busy} onClick={excel}>
+          <ArrowDownToLine size={16} />
+          {busy ? 'Preparing...' : 'Excel (.xlsx)'}
         </button>
       </Heading>
       <section className="report-sheet">
         <Panel
-          title={`${period} attendance report`}
-          subtitle={`${dateLabel(startString)} – ${dateLabel(today())}`}
+          title={
+            (department || 'All departments') +
+            ' / ' +
+            (semester ? 'Semester ' + semester : 'All semesters')
+          }
+          subtitle={
+            invalid
+              ? 'Choose a valid date range'
+              : dateLabel(start) + ' to ' + dateLabel(end) + ' · IST'
+          }
         >
-          <div className="table-toolbar">
-            <select
-              aria-label="Report period"
-              value={period}
-              onChange={(e) => setPeriod(e.target.value)}
-            >
-              {['Daily', 'Weekly', 'Monthly', 'Semester', 'Annual'].map((p) => (
-                <option key={p}>{p}</option>
-              ))}
-            </select>
-            {user.role === 'admin' && (
+          <div className="report-filters">
+            <label className="form-field">
+              Department
               <select
-                aria-label="Report member"
-                value={member}
-                onChange={(e) => setMember(e.target.value)}
+                disabled={!principal}
+                value={department}
+                onChange={(e) => {
+                  setDept(e.target.value);
+                  setStudent('');
+                }}
               >
-                <option value="all">All members</option>
-                <option value="all">All students</option>
-                {store.users
-                  .filter((u) => u.role === 'student')
-                  .map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.name}
-                    </option>
-                  ))}
-              </select>
-            )}
-          </div>
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Member</th>
-                  <th>Recorded</th>
-                  <th>Attended</th>
-                  <th>Absent</th>
-                  <th>Pending</th>
-                  <th>Attendance</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) => (
-                  <tr key={r.user.id}>
-                    <td>
-                      <b>{r.user.name}</b>
-                      <small className="table-subtext">{r.user.code}</small>
-                    </td>
-                    <td>{r.total}</td>
-                    <td>{r.present}</td>
-                    <td>{r.absent}</td>
-                    <td>{r.pending}</td>
-                    <td>
-                      <Badge tone={r.rate === '—' ? 'gray' : 'green'}>{r.rate}</Badge>
-                    </td>
-                  </tr>
+                {principal && <option value="">All departments</option>}
+                {(principal ? departments : [user.department]).map((d) => (
+                  <option key={d}>{d}</option>
                 ))}
-              </tbody>
-            </table>
+              </select>
+            </label>
+            <label className="form-field">
+              Semester
+              <select
+                value={semester}
+                onChange={(e) => {
+                  setSemester(e.target.value);
+                  setStudent('');
+                }}
+              >
+                <option value="">All semesters</option>
+                {Array.from({ length: 8 }, (_, i) => (
+                  <option key={i} value={i + 1}>
+                    Semester {i + 1}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="form-field">
+              Student
+              <select value={student} onChange={(e) => setStudent(e.target.value)}>
+                <option value="">All students</option>
+                {all.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name} · {r.code}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="form-field">
+              Period
+              <select value={period} onChange={(e) => range(e.target.value)}>
+                {[
+                  'Today',
+                  'Last 7 days',
+                  'This month',
+                  'Current half-year',
+                  'This year',
+                  'Custom',
+                ].map((p) => (
+                  <option key={p}>{p}</option>
+                ))}
+              </select>
+            </label>
+            <label className="form-field">
+              From
+              <input
+                type="date"
+                value={start}
+                onChange={(e) => {
+                  setPeriod('Custom');
+                  setStart(e.target.value);
+                }}
+              />
+            </label>
+            <label className="form-field">
+              To
+              <input
+                type="date"
+                value={end}
+                onChange={(e) => {
+                  setPeriod('Custom');
+                  setEnd(e.target.value);
+                }}
+              />
+            </label>
+            <button
+              className="button secondary"
+              disabled={invalid}
+              onClick={() => setRevision((x) => x + 1)}
+            >
+              Refresh report
+            </button>
           </div>
+          <div className="table-footer" role="status">
+            {invalid
+              ? 'Choose both dates. The start date must be on or before the end date.'
+              : !current
+                ? 'Loading attendance…'
+                : current.error
+                  ? 'Could not load records. Refresh the report to retry.'
+                  : !rows.length
+                    ? 'No students match these filters.'
+                    : rows.length +
+                      ' students · ' +
+                      total +
+                      ' records' +
+                      (!total ? ' · No attendance recorded for these dates.' : '')}
+          </div>
+          {!!rows.length && (
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    {[
+                      'Student / USN',
+                      'Department',
+                      'Sem / Section',
+                      'Recorded',
+                      'Attended',
+                      'Absent',
+                      'Pending',
+                      'Attendance',
+                    ].map((v) => (
+                      <th key={v}>{v}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((r) => (
+                    <tr key={r.id}>
+                      <td>
+                        <b>{r.name}</b>
+                        <small className="table-subtext">{r.code}</small>
+                      </td>
+                      <td>{r.department || '—'}</td>
+                      <td>
+                        {r.semester || '—'} / {r.section || '—'}
+                      </td>
+                      <td>{r.total}</td>
+                      <td>{r.attended}</td>
+                      <td>{r.absent}</td>
+                      <td>{r.pending}</td>
+                      <td>
+                        <Badge tone={r.rate === null ? 'gray' : 'green'}>
+                          {r.rate === null ? '—' : r.rate + '%'}
+                        </Badge>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
           <div className="table-footer">
-            Pending reviews are excluded from attendance percentages. Target 75%.
+            Includes class and general attendance. Late and on duty count as attended. Pending
+            entries and unmarked days do not affect the rate. Semester and section reflect the
+            current profile.
           </div>
         </Panel>
       </section>
-      <Panel
-        title="Activity & audit trail"
-        subtitle="Decisions and changes, with the context that matters."
-        className="audit-panel"
-      >
-        {audit.length ? (
-          <div className="audit-list">
-            {audit.map((a) => (
-              <div key={a.id}>
-                <span className="audit-dot" />
-                <div>
-                  <h3>{a.action}</h3>
-                  <p>{a.detail}</p>
-                  <small>
-                    {store.users.find((u) => u.id === a.actor)?.name} ·{' '}
-                    {new Date(a.date).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST
-                  </small>
+      {principal && (
+        <Panel
+          title="Activity & audit trail"
+          subtitle="Decisions and changes, with the context that matters."
+          className="audit-panel"
+        >
+          {audit.length ? (
+            <div className="audit-list">
+              {audit.map((a) => (
+                <div key={a.id}>
+                  <span className="audit-dot" />
+                  <div>
+                    <h3>{a.action}</h3>
+                    <p>{a.detail}</p>
+                    <small>
+                      {store.users.find((u) => u.id === a.actor)?.name} ·{' '}
+                      {new Date(a.date).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST
+                    </small>
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <Empty
-            title="A clear trail starts here"
-            text="Profile changes, check-ins, attendance corrections, and approval decisions will appear here."
-          />
-        )}
-      </Panel>
+              ))}
+            </div>
+          ) : (
+            <Empty
+              title="A clear trail starts here"
+              text="Profile changes, check-ins, attendance corrections, and approval decisions will appear here."
+            />
+          )}
+        </Panel>
+      )}
     </>
   );
 }

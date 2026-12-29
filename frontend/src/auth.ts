@@ -119,3 +119,11 @@ export function checkAccess() {
     checking = undefined;
   }));
 }
+
+export async function reportWorkbook(filters: unknown) {
+  const session = await getSession();
+  if (!session) throw new Error('Sign in again');
+  const response = await request(session, '/academic/reports', filters);
+  if (!response.ok) throw new Error('Export failed');
+  return response.blob();
+}

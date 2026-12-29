@@ -138,3 +138,29 @@ class Workflows(unittest.TestCase):
             request(0,"/classes/"+cid+"/archive",{})
             self.assertFalse(request(3)["duties"])
             self.assertEqual(len(request(3)["attendance"]),3)
+
+class Reporting(unittest.TestCase):
+    def test_report_scope(self):
+        from .reports import Filters, scope
+        filters = Filters(start="2026-01-01",end="2026-01-31")
+        lecturer = {"role":"lecturer","department":"AI & ML"}
+        self.assertEqual(scope(filters,lecturer),"AI & ML")
+        self.assertIsNone(scope(filters,{"role":"admin"}))
+        filters.department="AI & DS"
+        for role in [lecturer,{"role":"student"},{"role":"handler"}]:
+            with self.assertRaises(a.HTTPException):
+                scope(filters,role)
+        filters.start=a.date(2026,2,1)
+        with self.assertRaises(a.HTTPException):
+            scope(filters,{"role":"admin"})
+
+    def test_export_is_a_workbook_with_literal_names(self):
+        from .reports import Filters, workbook
+        from io import BytesIO
+        from zipfile import ZipFile
+        row=dict(name="=1+1",code="001",department="EC",semester="2",section="A",
+                 total=3,attended=1,absent=1,pending=1,rate=50)
+        data=workbook([row], Filters(start="2026-01-01",end="2026-01-01"),"EC")
+        with ZipFile(BytesIO(data)) as book:
+            self.assertNotIn(b"<f>",book.read("xl/worksheets/sheet1.xml"))
+            self.assertIn(b"=1+1",book.read("xl/sharedStrings.xml"))

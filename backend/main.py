@@ -11,7 +11,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from jwt.exceptions import PyJWKClientConnectionError
 
-from . import academic
+from . import academic, reports
 from .settings import AUTH_URL, ORIGIN, ROOT, connect
 
 app = FastAPI(title="SMVITM")
