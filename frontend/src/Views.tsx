@@ -683,7 +683,7 @@ function AcademicProfile() {
         minLength={required ? 2 : undefined}
         maxLength={key === 'name' ? 60 : 100}
         value={String(draft[key])}
-        disabled={!editing}
+        disabled={!editing || key==='department' || key==='code'}
         onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
       />
     </label>

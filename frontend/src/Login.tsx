@@ -40,7 +40,8 @@ export default function Login({
     'signout-failed': 'Sign-out incomplete',
     checking: 'Checking your session',
     login: register ? 'Create account' : 'Welcome back',
-    pending: 'Awaiting college approval',
+    profile: 'Complete your profile',
+    pending: 'Awaiting HOD approval',
     disabled: 'Access restricted',
     verify: 'Verify your email',
     unavailable: 'Unable to connect',
@@ -247,7 +248,7 @@ export default function Login({
             <>
               <p className="access-form-intro">
                 {register
-                  ? 'Use the email your college will approve.'
+                  ? 'Use your college email to create your profile.'
                   : 'Sign in with your college-approved email.'}
               </p>
               <form onSubmit={submit} key={String(register)}>
@@ -409,8 +410,9 @@ export default function Login({
           )}
           {access.kind === 'pending' && (
             <p className="access-form-intro" role="status">
-              Your request for <b>{access.email}</b> is with the Principal. This page will open your
-              dashboard automatically once approved. You only need approval once.
+              Your request for <b>{access.email}</b> is with the {access.department} department
+              head. This page will open your dashboard automatically once approved. You only need
+              approval once.
             </p>
           )}
           {access.kind === 'disabled' && (
@@ -457,7 +459,7 @@ export default function Login({
           )}
           <div className="access-footnote">
             <ShieldCheck size={15} />
-            College approval required · Sessions last up to 24 hours
+            Department approval required · Sessions last up to 24 hours
           </div>
         </section>
       </main>

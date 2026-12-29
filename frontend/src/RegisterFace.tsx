@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Camera, ScanFace, ShieldCheck } from 'lucide-react';
-import { CameraSession, cameraError } from './camera';
+import { CameraSession, cameraError, cameraSupport, playPreview } from './camera';
 import { detectFaces, loadFaceEngine } from './faceEngine';
 import { useCampus } from './context';
 import { Panel, Badge } from './components';
@@ -44,14 +44,19 @@ export default function RegisterFace() {
   }, [registered]);
 
   async function open() {
+    const issue = cameraSupport(window.isSecureContext, !!navigator.mediaDevices?.getUserMedia);
+    if (issue) {
+      setStatus(issue);
+      return;
+    }
     const token = ++generation.current;
     setStage('opening');
     setStatus('Waiting for camera permission...');
     try {
       const stream = await camera.current.open((c) => navigator.mediaDevices.getUserMedia(c));
       if (!stream || token !== generation.current || !video.current) return;
-      video.current.srcObject = stream;
-      await video.current.play();
+      setStatus('Starting the camera preview...');
+      await playPreview(video.current, stream);
       if (token !== generation.current) return;
       setStage('ready');
       setStatus('Center your face in good light. Keep other people out of view.');
@@ -93,7 +98,9 @@ export default function RegisterFace() {
       if (token === generation.current) {
         stop();
         setStage('idle');
-        setStatus('Camera or face detection unavailable. Please reopen the camera.');
+        setStatus(
+          'Face detection could not start. Check your connection, then reopen the camera in Chrome or Safari.',
+        );
       }
       return;
     }
@@ -184,8 +191,10 @@ export default function RegisterFace() {
                 playsInline
                 aria-label="My camera preview"
                 style={{
-                  display: ['ready', 'sampling'].includes(stage) ? 'block' : 'none',
+                  display: ['opening', 'ready', 'sampling'].includes(stage) ? 'block' : 'none',
                   width: '100%',
+                  objectFit: 'contain',
+                  minHeight: 140,
                   maxHeight: '45vh',
                   background: '#111',
                   borderRadius: 16,

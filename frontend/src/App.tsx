@@ -1,3 +1,4 @@
+import { SetupProfile, Departments, Inbox } from './Departments';
 import RegisterFace from './RegisterFace';
 import { useEffect, useState } from 'react';
 import {
@@ -64,6 +65,8 @@ export default function App() {
     writePreference('campusflow-theme', theme);
   }, [theme]);
   const toggleTheme = () => setTheme((t) => (t === 'light' ? 'dark' : 'light'));
+  if (access.kind === 'profile')
+    return <SetupProfile info={access} refresh={session.refresh} logout={() => void logout()} />;
   if (access.kind !== 'approved')
     return (
       <Login
@@ -308,7 +311,10 @@ function Workspace({
               user.role === 'admin' ? (
                 <PrincipalDashboard />
               ) : user.role === 'lecturer' ? (
-                <LecturerDashboard />
+                <>
+                  {identity.isHod && <Inbox department={user.department} />}
+                  <LecturerDashboard />
+                </>
               ) : (
                 <Dashboard />
               )
@@ -325,7 +331,10 @@ function Workspace({
             ) : activePage === 'reports' ? (
               <ReportsView />
             ) : activePage === 'people' ? (
-              <PeopleView principal />
+              <>
+                <Departments />
+                <PeopleView principal />
+              </>
             ) : activePage === 'notifications' ? (
               <NotificationsView />
             ) : (
@@ -393,8 +402,8 @@ function Workspace({
                   <b>Make it yours.</b> Open your profile in the top right to update your details.
                 </li>
                 <li>
-                  <b>College access.</b> Your college assigns your role. Principals can review new
-                  accounts on Overview.
+                  <b>College access.</b> Your department head reviews new student and lecturer
+                  profiles.
                 </li>
               </ol>
               <p>

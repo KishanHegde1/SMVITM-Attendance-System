@@ -1,0 +1,76 @@
+.dept-setup {
+  min-height: 100dvh;
+  background: var(--bg);
+  padding: 5vh 4vw;
+  display: grid;
+  place-items: center;
+}
+.dept-setup .dept-panel {
+  width: min(100%, 740px);
+  box-shadow: var(--shadow);
+}
+.dept-panel {
+  margin: 0 0 22px;
+  padding: clamp(18px, 3vw, 32px);
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: var(--panel);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.dept-panel header,
+.dept-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.dept-panel header img {
+  width: 58px;
+  height: auto;
+}
+.dept-panel small {
+  color: var(--green);
+  font-weight: 700;
+}
+.dept-panel p {
+  margin: 10px 0 16px;
+  color: var(--text);
+  line-height: 1.5;
+}
+.dept-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
+  gap: 16px;
+}
+.dept-grid label {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  font-weight: 600;
+  font-size: 14px;
+}
+.dept-grid input,
+.dept-grid select {
+  min-width: 0;
+  width: 100%;
+  padding: 13px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--input);
+  color: var(--text);
+  font: inherit;
+}
+.dept-wide {
+  grid-column: 1/-1;
+}
+.dept-wide button {
+  margin: 6px 8px 0 0;
+}
+.dept-row {
+  border-top: 1px solid var(--line);
+  padding: 16px 0;
+}
+.dept-row > :first-child {
+  margin-right: auto;
+}

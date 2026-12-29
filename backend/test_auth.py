@@ -35,7 +35,7 @@ class AccessTest(unittest.TestCase):
     def identity(self, role=None, active=None, verified=True, remaining=3600):
         self.db.execute.return_value.fetchone.return_value = (
             self.uid, "Test", "user@example.test", verified, False, role, active,
-            self.now + timedelta(seconds=remaining), self.now)
+            self.now + timedelta(seconds=remaining), self.now,"DS" if role else None,bool(role),False)
 
     def start(self):
         return self.api.post("/api/session", headers=self.headers)
@@ -51,12 +51,11 @@ class AccessTest(unittest.TestCase):
 
     def test_first_visit_then_approval(self):
         row = self.db.execute.return_value.fetchone.return_value
-        self.db.execute.return_value.fetchone.side_effect = [row, None]
+        self.db.execute.return_value.fetchone.side_effect = [row, None,None]
         response = self.start()
         self.db.execute.return_value.fetchone.side_effect = None
-        self.assertEqual(response.status_code, 403)
-        self.assertEqual(response.json()["detail"], "pending")
-        self.assertIn("INSERT INTO smvitm.access_requests", self.db.execute.call_args.args[0])
+        self.assertEqual(response.json()["state"], "profile")
+        self.assertNotIn("INSERT INTO smvitm.access_requests",str(self.db.execute.call_args_list))
         self.assertEqual(self.api.get("/api/me", headers=self.headers).status_code, 403)
         self.identity("student", True)
         self.db.execute.reset_mock()
@@ -64,6 +63,20 @@ class AccessTest(unittest.TestCase):
             self.assertEqual(self.start().json()["role"], "student")
         self.assertEqual(self.db.execute.call_count, 2)
         self.assertEqual(self.db.execute.call_args.args[1], (self.sid, self.uid))
+
+    def test_profile_required_before_access(self):
+        self.identity("student",True)
+        row=self.db.execute.return_value.fetchone.return_value
+        self.db.execute.return_value.fetchone.return_value=(*row[:9],None,False,False)
+        self.assertEqual(self.api.get("/api/me",headers=self.headers).status_code,403)
+        self.assertEqual(self.api.post("/api/apply",json={"role":"student"},headers=self.headers).status_code,422)
+
+    def test_hod_queue_requires_assignment(self):
+        self.identity("lecturer",True)
+        row=self.db.execute.return_value.fetchone.return_value
+        self.db.execute.return_value.fetchone.side_effect=[row,None]
+        with patch.object(main.academic,"connect",main.connect):
+            self.assertEqual(self.api.get("/api/hod/requests",headers=self.headers).status_code,403)
 
     def test_disabled(self):
         self.identity("student", False)
@@ -74,19 +87,11 @@ class AccessTest(unittest.TestCase):
         self.assertEqual(self.start().status_code, 401)
         self.assertIn('s."createdAt" + interval \'24 hours\'', main.SESSION_QUERY)
 
-    def test_only_principal_can_approve(self):
-        route = "/api/access-requests/" + str(uuid4())
-        data = {"email": "new@example.test", "role": "student"}
-        for role in ["lecturer", "student"]:
-            self.identity(role, True)
-            self.assertEqual(self.api.post(route, json=data, headers=self.headers).status_code, 403)
-        self.identity("admin", True)
-        self.db.execute.return_value.fetchone.side_effect = [self.db.execute.return_value.fetchone.return_value, None]
-        self.db.execute.return_value.rowcount = 1
-        self.assertEqual(self.api.post(route, json=data, headers=self.headers).status_code, 200)
-        self.db.execute.return_value.fetchone.side_effect = None
-        data["role"] = "admin"
-        self.assertEqual(self.api.post(route, json=data, headers=self.headers).status_code, 422)
+    def test_principal_cannot_approve_login(self):
+        self.identity("admin",True)
+        route="/api/hod/requests/"+str(uuid4())
+        with patch.object(main.academic,"connect",main.connect):
+            self.assertEqual(self.api.post(route,json={"approve":True,"version":self.now.isoformat()},headers=self.headers).status_code,403)
 
     def test_principal_profile(self):
         path = "/api/principal-profile"
@@ -118,9 +123,9 @@ class AccessTest(unittest.TestCase):
     def test_invitation_routes_verified_user(self):
         row = self.db.execute.return_value.fetchone.return_value
         for role in ("handler", "student", "lecturer"):
-            self.db.execute.return_value.fetchone.side_effect = [row, (role, "Directory name")]
+            self.db.execute.return_value.fetchone.side_effect = [row, (role, "Directory name"),None]
             response = self.start()
-            self.assertEqual(response.json()["role"], role)
+            self.assertEqual(response.json()["role" if role=="handler" else "assignedRole"], role)
             self.assertEqual(response.json()["name"], "Directory name")
 
     def test_handler_cannot_decide_requests(self):

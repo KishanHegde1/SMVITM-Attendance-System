@@ -48,7 +48,10 @@ def verified_subject(token: str) -> UUID:
 SESSION_QUERY = """
 SELECT u.id, coalesce(m.display_name,u.name), u.email, u."emailVerified", u.banned, m.role, m.active,
        LEAST(s."expiresAt", s."createdAt" + interval '24 hours') AS deadline,
-       now() AS server_time
+       now() AS server_time, m.department,
+       (m.department IS NOT NULL AND EXISTS(SELECT 1 FROM smvitm.profiles p
+          WHERE p.member=u.id AND trim(p.data->>'code')<>'')) AS ready,
+       EXISTS(SELECT 1 FROM smvitm.departments d WHERE d.hod=u.id AND d.name=m.department) AS hod
 FROM neon_auth.session s
 JOIN neon_auth."user" u ON u.id = s."userId"
 LEFT JOIN smvitm.members m ON m.auth_user_id = u.id AND m.approved_email = lower(u.email)
@@ -73,18 +76,20 @@ def current_session(credentials: HTTPAuthorizationCredentials | None = Depends(b
         raise HTTPException(503, "database_unavailable") from None
     if not row or row[7] <= row[8]:
         raise HTTPException(401, "expired")
-    uid, name, email, verified, banned, role, active, deadline, now = row
+    uid, name, email, verified, banned, role, active, deadline, now, department, ready, hod = row
     if banned or active is False:
         raise HTTPException(403, "disabled")
     if not verified:
         raise HTTPException(403, "unverified")
     return {"id": str(uid), "email": email, "name": name or email.split("@")[0],
-            "role": role if active else None, "expiresAt": deadline, "serverTime": now}
+            "department":department,"ready":ready,"isHod":hod,"role": role if active else None, "expiresAt": deadline, "serverTime": now}
 
 
 def require_member(member=Depends(current_session)):
     if member["role"] not in ("admin", "lecturer", "student", "handler"):
         raise HTTPException(403, "pending")
+    if member["role"] in ("student","lecturer") and not member["ready"]:
+        raise HTTPException(403,"profile_required")
     return member
 
 
@@ -110,73 +115,160 @@ def start_session(member=Depends(current_session)):
                         VALUES (%s,lower(%s),%s,%s)
                     """, (member["id"], member["email"], role, name))
                     db.execute("DELETE FROM smvitm.access_requests WHERE auth_user_id=%s", (member["id"],))
-                    return {**member, "role": role, "name": name}
-                db.execute("""
-                    INSERT INTO smvitm.access_requests AS r (auth_user_id, email)
-                    VALUES (%s,lower(%s))
-                    ON CONFLICT (auth_user_id) DO UPDATE SET email=excluded.email, requested_at=now()
-                    WHERE r.email <> excluded.email
-                """, (member["id"], member["email"]))
+                    member={**member,"role":role,"name":name}
+                    if role=="handler":
+                        return member
+                return onboarding(db,member)
         except psycopg.Error:
-            raise HTTPException(503, "database_unavailable") from None
-        raise HTTPException(403, "pending")
+            raise HTTPException(503,"database_unavailable") from None
+    if member["role"] in ("student","lecturer") and not member["ready"]:
+        with connect() as db:
+            return onboarding(db,member)
     return member
+
+
+def onboarding(db, member):
+    uid = member["id"]
+    row = db.execute("""SELECT application FROM smvitm.access_requests
+        WHERE auth_user_id=%s AND email=lower(%s)""",(uid,member["email"])).fetchone()
+    if row and row[0]:
+        return {"state":"pending","department":row[0]["department"]}
+    options = db.execute("""SELECT d.name FROM smvitm.departments d JOIN smvitm.members h
+        ON h.auth_user_id=d.hod WHERE h.active AND h.role='lecturer' AND h.department=d.name
+        ORDER BY d.name""").fetchall()
+    return {"state":"profile","departments":[r[0] for r in options],"name":member["name"],
+            "appointed":member.get("isHod",False),"assignedRole":member["role"],"department":member.get("department")}
+
+
+class Application(academic.Profile):
+    model_config = {"str_strip_whitespace":True,"str_max_length":120,"extra":"forbid"}
+    role: Literal["student","lecturer"]
+    code: str = Field(min_length=2,max_length=100)
+    department: str = Field(min_length=1,max_length=100)
+
+
+@app.post("/api/apply")
+def apply(data: Application, member=Depends(current_session)):
+    uid = member["id"]
+    academic.check(member["role"] in (None,data.role) and not member.get("ready"))
+    academic.check((data.semester in list("12345678") and 0<len(data.section)<=5)
+                   if data.role=="student" else bool(data.designation),"incomplete_profile",422)
+    profile = data.model_dump()
+    profile["code"] = data.code.upper()
+    with academic.transaction_context() as db:
+        head = db.execute("""SELECT d.hod FROM departments d JOIN members h ON h.auth_user_id=d.hod
+            WHERE d.name=%s AND h.department=d.name AND h.active AND h.role='lecturer'
+            FOR SHARE OF d,h""",(data.department,)).fetchone()
+        academic.check(head,"no_hod",409)
+        current = db.execute("SELECT role,department,active FROM members WHERE auth_user_id=%s FOR UPDATE",(uid,)).fetchone()
+        if current:
+            academic.check(current["active"] and current["role"]==data.role and
+                           current["department"] in (None,data.department))
+        academic.check(not db.execute("""SELECT 1 FROM profiles WHERE upper(data->>'code')=%s AND member<>%s""",
+                       (profile["code"],uid)).fetchone(),"id_taken",409)
+        if not current:
+            invite=db.execute("SELECT role FROM invitations WHERE email=lower(%s)",(member["email"],)).fetchone()
+            academic.check(not invite,"invitation_changed",409)
+        if str(head["hod"])==uid:
+            # A principal-appointed HOD completes their own profile without self-approval.
+            db.execute("""INSERT INTO profiles VALUES (%s,%s) ON CONFLICT(member)
+                DO UPDATE SET data=excluded.data""",(uid,academic.Jsonb(data.model_copy(update={"code":profile["code"]}).model_dump(exclude={"role"}))))
+            db.execute("DELETE FROM access_requests WHERE auth_user_id=%s",(uid,))
+        else:
+            academic.check(not member.get("department") or member["department"]==data.department)
+            db.execute("""INSERT INTO access_requests(auth_user_id,email,application)
+                VALUES (%s,lower(%s),%s) ON CONFLICT(auth_user_id) DO UPDATE
+                SET email=excluded.email,application=excluded.application,requested_at=now()""",
+                (uid,member["email"],academic.Jsonb(profile)))
+    return {"ok":True}
+
+
+class Appointment(BaseModel):
+    department: str = Field(min_length=1,max_length=100)
+    lecturer: UUID | None
+
+
+@app.get("/api/departments")
+def departments(admin=Depends(principal)):
+    with academic.transaction_context() as db:
+        return {"departments":db.execute("SELECT name,hod FROM departments ORDER BY name").fetchall(),
+            "staff":db.execute("""SELECT auth_user_id id,coalesce(display_name,approved_email) name,
+                approved_email email,department FROM members WHERE active AND role='lecturer' ORDER BY 2""").fetchall()}
+
+
+@app.post("/api/departments")
+def assign(data: Appointment, admin=Depends(principal)):
+    name=data.department.strip().upper()
+    academic.check(bool(name),"invalid_department",422)
+    with academic.transaction_context() as db:
+        db.execute("LOCK TABLE departments IN SHARE ROW EXCLUSIVE MODE")
+        if data.lecturer:
+            academic.check(db.execute("""UPDATE members SET department=%s WHERE auth_user_id=%s
+                AND active AND role='lecturer' AND (department IS NULL OR department=%s)""",
+                (name,data.lecturer,name)).rowcount,"wrong_department",409)
+            db.execute("DELETE FROM access_requests WHERE auth_user_id=%s",(data.lecturer,))
+        db.execute("""INSERT INTO departments(name,hod) VALUES (%s,%s)
+            ON CONFLICT(name) DO UPDATE SET hod=excluded.hod""",(name,data.lecturer))
+        academic.audit(db,admin,"HOD assignment",f"{name} {data.lecturer}")
+    return {"ok":True}
+
+
+def head_department(db,member):
+    academic.check(member["role"]=="lecturer")
+    row=db.execute("""SELECT d.name FROM departments d JOIN members m ON m.auth_user_id=d.hod
+        WHERE d.hod=%s AND m.active AND m.role='lecturer' AND m.department=d.name FOR SHARE OF d,m""",
+        (member["id"],)).fetchone()
+    academic.check(row)
+    return row["name"]
+
+
+@app.get("/api/hod/requests")
+def applications(member=Depends(require_member)):
+    with academic.transaction_context() as db:
+        dept=head_department(db,member)
+        return db.execute("""SELECT auth_user_id id,email,application,requested_at version
+            FROM access_requests WHERE application->>'department'=%s ORDER BY requested_at""",(dept,)).fetchall()
+
+
+class Verdict(BaseModel):
+    approve: bool
+    version: academic.datetime
+
+
+@app.post("/api/hod/requests/{uid}")
+def review_application(uid: UUID, verdict: Verdict, member=Depends(require_member)):
+    with academic.transaction_context() as db:
+        dept=head_department(db,member)
+        academic.check(str(uid)!=member["id"])
+        row=db.execute("""SELECT r.email,r.application FROM access_requests r JOIN neon_auth."user" u
+            ON u.id=r.auth_user_id AND lower(u.email)=r.email WHERE r.auth_user_id=%s
+            AND r.application->>'department'=%s AND r.requested_at=%s AND u."emailVerified"
+            AND NOT coalesce(u.banned,false) FOR UPDATE OF r""",(uid,dept,verdict.version)).fetchone()
+        academic.check(row,"request_changed",409)
+        profile=row["application"]
+        role=profile.pop("role")
+        if verdict.approve:
+            academic.check(not db.execute("SELECT 1 FROM invitations WHERE email=%s",(row["email"],)).fetchone(),"invitation_changed",409)
+            academic.check(db.execute("""INSERT INTO members AS m(auth_user_id,approved_email,display_name,role,department)
+                VALUES (%s,%s,%s,%s,%s) ON CONFLICT(auth_user_id) DO UPDATE SET
+                display_name=excluded.display_name,department=excluded.department
+                WHERE m.role=excluded.role AND m.active AND (m.department IS NULL OR m.department=excluded.department) AND m.approved_email=excluded.approved_email""",
+                (uid,row["email"],profile["name"],role,dept)).rowcount,"membership_changed",409)
+            db.execute("""INSERT INTO profiles VALUES (%s,%s) ON CONFLICT(member) DO UPDATE SET data=excluded.data""",
+                       (uid,academic.Jsonb(profile)))
+
+        db.execute("DELETE FROM access_requests WHERE auth_user_id=%s",(uid,))
+        academic.audit(db,member,"Profile approved" if verdict.approve else "Profile returned",uid)
+    return {"ok":True}
 
 
 @app.get("/api/access-requests", dependencies=[Depends(principal)])
 def requests():
-    try:
-        with connect() as db:
-            rows = db.execute("""
-                SELECT r.auth_user_id, u.name, r.email FROM smvitm.access_requests r
-                JOIN neon_auth."user" u ON r.auth_user_id=u.id AND r.email=lower(u.email)
-                LEFT JOIN smvitm.members m ON m.auth_user_id=u.id AND m.approved_email=r.email
-                WHERE m.auth_user_id IS NULL AND u."emailVerified" AND NOT coalesce(u.banned,false)
-                  AND NOT EXISTS (SELECT 1 FROM smvitm.role_requests q WHERE q.email=r.email)
-                ORDER BY r.requested_at
-            """).fetchall()
-            pending = db.execute("""
-                SELECT id,display_name,email,role,action,submitted_by
-                FROM smvitm.role_requests ORDER BY submitted_at
-            """).fetchall()
-    except psycopg.Error:
-        raise HTTPException(503, "database_unavailable") from None
-    proposals = [{"id": str(uid), "name": name, "email": email, "role": role,
-                  "action": action, "submittedBy": author}
-                 for uid, name, email, role, action, author in pending]
-    return proposals + [{"id": str(uid), "name": name, "email": email} for uid, name, email in rows]
-
-
-class Decision(BaseModel):
-    email: str
-    role: Literal["student", "lecturer", "handler", "deny"]
-
-
-@app.post("/api/access-requests/{uid}", dependencies=[Depends(principal)])
-def decide(uid: UUID, decision: Decision):
-    try:
-        with connect() as db:
-            db.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (decision.email,))
-            if db.execute("SELECT 1 FROM smvitm.role_requests WHERE email=%s", (decision.email,)).fetchone():
-                raise HTTPException(409, "request_changed")
-            updated = db.execute("""
-                INSERT INTO smvitm.members AS m(auth_user_id, approved_email, role, active)
-                SELECT u.id, r.email, %s, %s FROM smvitm.access_requests r
-                JOIN neon_auth."user" u ON u.id=r.auth_user_id AND lower(u.email)=r.email
-                WHERE r.auth_user_id=%s AND r.email=%s AND u."emailVerified" AND NOT coalesce(u.banned,false)
-                ON CONFLICT (auth_user_id) DO UPDATE SET approved_email=excluded.approved_email,
-                    role=excluded.role, active=excluded.active, updated_at=now()
-                WHERE m.approved_email <> excluded.approved_email
-            """, ("student" if decision.role == "deny" else decision.role,
-                  decision.role != "deny", uid, decision.email)).rowcount
-            if not updated:
-                raise HTTPException(409, "request_changed")
-            db.execute("DELETE FROM smvitm.access_requests WHERE auth_user_id=%s", (uid,))
-    except psycopg.errors.UniqueViolation:
-        raise HTTPException(409, "request_changed") from None
-    except psycopg.Error:
-        raise HTTPException(503, "database_unavailable") from None
-    return {"ok": True}
+    with connect() as db:
+        pending = db.execute("""SELECT id,display_name,email,role,action,submitted_by
+            FROM smvitm.role_requests ORDER BY submitted_at""").fetchall()
+    return [{"id":str(uid),"name":name,"email":email,"role":role,"action":action,"submittedBy":author}
+            for uid,name,email,role,action,author in pending]
 
 
 def directory_manager(member=Depends(require_member)):
@@ -287,12 +379,15 @@ def process_change(person, manager, request_id=None):
             if person.action != "add":
                 if old != person.role or (existing and not existing[1]):
                     raise HTTPException(409, "directory_changed")
+                if existing and old=="lecturer":
+                    db.execute("UPDATE smvitm.departments SET hod=NULL WHERE hod=(SELECT auth_user_id FROM smvitm.members WHERE approved_email=%s)",(email,))
                 if person.action == "promote":
                     if existing:
                         db.execute("UPDATE smvitm.members SET role='handler',updated_at=now() WHERE approved_email=%s", (email,))
                     else:
                         db.execute("UPDATE smvitm.invitations SET role='handler' WHERE email=%s", (email,))
                 elif existing:
+                    db.execute("DELETE FROM smvitm.access_requests WHERE email=%s",(email,))
                     db.execute("UPDATE smvitm.members SET active=false,updated_at=now() WHERE approved_email=%s", (email,))
                 else:
                     db.execute("DELETE FROM smvitm.invitations WHERE email=%s", (email,))
@@ -301,7 +396,7 @@ def process_change(person, manager, request_id=None):
                 raise HTTPException(409, "already_added")
             if existing:
                 db.execute("""
-                    UPDATE smvitm.members SET active=true, display_name=%s, role=%s, updated_at=now()
+                    UPDATE smvitm.members SET active=true, display_name=%s, role=%s, department=NULL, updated_at=now()
                     WHERE approved_email=%s
                 """, (name, person.role, email))
             else:

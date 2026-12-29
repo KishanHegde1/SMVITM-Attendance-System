@@ -55,7 +55,7 @@ class Workflows(unittest.TestCase):
         def connection():
             return psycopg.connect(url)
         roles = ["admin","lecturer","lecturer","student","student"]
-        people = [dict(id=str(uuid4()),role=r,name="Test") for r in roles]
+        people = [dict(id=str(uuid4()),role=r,name="Test",department="Science" if i!=4 else "ML") for i,r in enumerate(roles)]
         admin,teacher,other,student,outsider = [m["id"] for m in people]
         with connection() as db:
             db.execute('CREATE SCHEMA neon_auth; CREATE TABLE neon_auth."user"(id uuid PRIMARY KEY)')
@@ -63,8 +63,8 @@ class Workflows(unittest.TestCase):
                 db.execute((main.ROOT/"schema.sql").read_text(encoding="utf-8-sig"))
             for i,m in enumerate(people):
                 db.execute('INSERT INTO neon_auth."user" VALUES(%s)',(m["id"],))
-                db.execute("INSERT INTO smvitm.members(auth_user_id,role,approved_email) VALUES(%s,%s,%s)",
-                           (m["id"],m["role"],f"user{i}@example.invalid"))
+                db.execute("INSERT INTO smvitm.members(auth_user_id,role,approved_email,department) VALUES(%s,%s,%s,%s)",
+                           (m["id"],m["role"],f"user{i}@example.invalid",m["department"]))
         client=TestClient(main.app)
         def request(i,path="",body=None,status=200):
             with patch.dict(main.app.dependency_overrides,{a.actor:lambda:people[i]}):
@@ -83,6 +83,9 @@ class Workflows(unittest.TestCase):
             self.assertTrue(request(1,"/scan",general)["duplicate"])
             self.assertEqual(request(3)["attendance"][0]["activity"],"General attendance")
             request(3,"/faces/"+student+"/remove",{})
+            request(0,"/classes",dict(c,students=[outsider]),422)
+            request(3,"/profile",dict(name="Test",phone="",semester="1",section="A",department="ML",code="S1",designation=""),422)
+            self.assertNotIn(outsider,str(request(1)))
             request(1,"/classes",c,403)
             cid=request(0,"/classes",c)["id"]
             request(1,"/scan",general,409)

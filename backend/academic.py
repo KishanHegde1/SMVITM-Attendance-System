@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 """Academic APIs. All queries run in the authenticated member's transaction."""
 import json
 import os
@@ -34,6 +35,8 @@ def transaction():
         raise HTTPException(409, "duplicate_record") from None
 
 
+transaction_context = contextmanager(transaction)
+
 def actor():
     raise HTTPException(403)
 
@@ -55,14 +58,14 @@ def coverage_today(db):
           AND data->>'start'<=%s AND data->>'end'>=%s""",(day,day))}
 
 
-def timetable(db):
+def timetable(db, department=None):
     return db.execute("""
         SELECT c.id::text, subject title, code, kind, room, days, faculty::text "facultyId",
           to_char(starts,'HH24:MI') time, to_char(ends,'HH24:MI') "end",
-          ARRAY(SELECT student::text FROM enrollments WHERE class_id=c.id) students
+          ARRAY(SELECT student::text FROM enrollments JOIN members st ON st.auth_user_id=student WHERE class_id=c.id AND st.department=m.department AND st.active AND st.role='student') students
         FROM classes c JOIN members m ON m.auth_user_id=c.faculty
-        WHERE c.active AND m.active AND m.role='lecturer' ORDER BY starts
-    """).fetchall()
+        WHERE c.active AND m.active AND m.role='lecturer' AND (%s::text IS NULL OR m.department=%s) ORDER BY starts
+    """,(department,department)).fetchall()
 
 
 @router.get("")
@@ -70,7 +73,9 @@ def snapshot(user=Depends(actor), db=Depends(transaction)):
     uid, role = user["id"], user["role"]
     check(role in ("student", "admin", "lecturer"))
     admin = role == "admin"
-    classes = timetable(db)
+    dept = None if admin else user["department"]
+    check(admin or dept)
+    classes = timetable(db,dept)
     general = role == "lecturer" and not classes
     substitutes = coverage_today(db)
     for c in classes:
@@ -90,14 +95,14 @@ def snapshot(user=Depends(actor), db=Depends(transaction)):
     if general:
         # Only include students already marked by this lecturer today.
         roster.update(r["id"] for r in db.execute("""
-            SELECT student::text id FROM student_attendance WHERE class_id IS NULL
+            SELECT student::text id FROM student_attendance JOIN members ON auth_user_id=student WHERE class_id IS NULL AND department=%s
             AND marked_by=%s AND day=(now() AT TIME ZONE 'Asia/Kolkata')::date
-        """,(uid,)))
+        """,(dept,uid)))
     users = []
     for row in db.execute("""
-        SELECT auth_user_id::text id,approved_email email,display_name,role,active,data
-        FROM members LEFT JOIN profiles ON member=auth_user_id WHERE role!='handler'
-    """):
+        SELECT auth_user_id::text id,approved_email email,display_name,role,active,data,department
+        FROM members LEFT JOIN profiles ON member=auth_user_id WHERE role!='handler' AND (%s OR department=%s)
+    """,(admin,dept)):
         own = row["id"] == uid
         if not admin and row["id"] not in roster and (role == "student" or row["role"] == "student"):
             continue
@@ -107,13 +112,14 @@ def snapshot(user=Depends(actor), db=Depends(transaction)):
         info.update(profile)
         if not (admin or own):
             row["email"] = info["phone"] = ""
+        row["department"]=row["department"] or ""
         users.append({**info, **row})
     attendance = db.execute("""
         SELECT a.id,student "userId",COALESCE(class_id::text,'general') "classId",day date,
           to_char(recorded_at AT TIME ZONE 'Asia/Kolkata','HH24:MI') time,
           status,COALESCE(subject,'General attendance') activity,method FROM student_attendance a LEFT JOIN classes c ON c.id=class_id
-        WHERE %s OR (student=%s AND %s) OR ((faculty=%s OR a.marked_by=%s) AND %s) ORDER BY recorded_at DESC
-    """, (admin, uid, role=="student", uid, uid, role == "lecturer")).fetchall()
+        WHERE %s OR (student=%s AND %s) OR ((faculty=%s OR a.marked_by=%s) AND %s AND student IN (SELECT auth_user_id FROM members WHERE department=%s)) ORDER BY recorded_at DESC
+    """, (admin, uid, role=="student", uid, uid, role == "lecturer",dept)).fetchall()
     requests = db.execute("""SELECT data FROM leave_requests
         WHERE %s OR requester=%s OR alternate=%s ORDER BY created_at DESC""", (admin, uid, uid))
     notices = db.execute("""SELECT id,recipient "userId",title,detail text,page,seen read,
@@ -126,7 +132,7 @@ def snapshot(user=Depends(actor), db=Depends(transaction)):
         WHERE expires_at>now() AND student=ANY(%s::uuid[])""", (list(roster),))
     general_count = db.execute("""SELECT count(*) n FROM student_face_templates f
         JOIN members m ON m.auth_user_id=f.student
-        WHERE m.active AND m.role='student' AND f.expires_at>now()""").fetchone()["n"] if general else None
+        WHERE m.active AND m.role='student' AND f.expires_at>now() AND m.department=%s""",(dept,)).fetchone()["n"] if general else None
     return dict(version=1, generalCount=general_count, users=users, duties=classes, attendance=attendance,
                 requests=[r["data"] for r in requests], notices=notices.fetchall(), audit=logs,
                 templates=[r["id"] for r in templates])
@@ -146,6 +152,9 @@ class Profile(BaseModel):
 @router.post("/profile")
 def profile(p: Profile, user=Depends(actor), db=Depends(transaction)):
     check(user["role"] in ("student", "lecturer"))
+    check(p.department==user["department"] and p.code.strip(),"invalid_profile",422)
+    old=db.execute("SELECT data FROM profiles WHERE member=%s FOR UPDATE",(user["id"],)).fetchone()
+    check(not old or old["data"].get("code","").upper()==p.code.upper(),"id_locked",403)
     db.execute("""INSERT INTO profiles VALUES (%s,%s)
         ON CONFLICT(member) DO UPDATE SET data=excluded.data""", (user["id"], Jsonb(p.model_dump())))
     audit(db, user, "Profile updated", user["id"])
@@ -171,9 +180,9 @@ def create_class(c: ClassInput, user=Depends(actor), db=Depends(transaction)):
     check(c.time < c.end and c.days <= set(range(7)), "invalid_schedule", 422)
     db.execute("LOCK TABLE classes IN SHARE ROW EXCLUSIVE MODE")
     ids = list(c.students)
-    check(db.execute("""SELECT count(*) n FROM members WHERE active AND
+    check(db.execute("""SELECT count(*) n FROM members WHERE active AND department=(SELECT department FROM members WHERE auth_user_id=%s) AND
         ((auth_user_id=%s AND role='lecturer') OR (auth_user_id=ANY(%s) AND role='student'))""",
-        (c.facultyId, ids)).fetchone()["n"] == len(ids)+1, "invalid_roster", 422)
+        (c.facultyId,c.facultyId, ids)).fetchone()["n"] == len(ids)+1, "invalid_roster", 422)
     for other in timetable(db):
         if c.days.intersection(other["days"]) and c.time < other["end"] and other["time"] < c.end:
             check(str(c.facultyId) != other["facultyId"] and not set(map(str, ids)).intersection(other["students"])
@@ -225,13 +234,13 @@ def cipher():
 
 def authorized_class(db,user,cid):
     check(user["role"]=="lecturer")
-    row = db.execute("""SELECT subject,days,faculty FROM classes WHERE id=%s
-                      AND active FOR SHARE""",(cid,)).fetchone()
+    row = db.execute("""SELECT subject,days,faculty FROM classes WHERE id=%s AND faculty IN (SELECT auth_user_id FROM members WHERE department=%s)
+                      AND active FOR SHARE""",(cid,user["department"])).fetchone()
     check(row)
     owner = str(row["faculty"])
     check(coverage_today(db).get(owner,owner)==user["id"])
     roster = {r["student"] for r in db.execute("""SELECT student FROM enrollments
-        JOIN members ON auth_user_id=student WHERE class_id=%s AND active AND role='student'""",(cid,))}
+        JOIN members ON auth_user_id=student WHERE class_id=%s AND active AND role='student' AND department=%s""",(cid,user['department']))}
     return row,roster
 
 
@@ -341,14 +350,14 @@ class ScanSamples(Samples):
 def general_scan(db,user,samples):
     # Serialize against timetable creation so stale clients cannot bypass class rules.
     db.execute("LOCK TABLE classes IN SHARE MODE")
-    check(not timetable(db), "timetable_active", 409)
+    check(not timetable(db,user["department"]), "timetable_active", 409)
     rows = db.execute("""
         SELECT f.student,f.encrypted_samples,COALESCE(p.data->>'name',m.display_name) display_name,
                split_part(m.approved_email,'@',1) fallback,p.data->>'code' code
         FROM student_face_templates f JOIN members m ON m.auth_user_id=f.student
         LEFT JOIN profiles p ON p.member=f.student
-        WHERE m.active AND m.role='student' AND f.expires_at>now()
-    """).fetchall()
+        WHERE m.active AND m.role='student' AND f.expires_at>now() AND m.department=%s
+    """,(user["department"],)).fetchall()
     student = match(samples,decode_templates(rows,cipher()))
     if not student:
         return {"student":None}
@@ -372,13 +381,13 @@ def scan(p: ScanSamples,user=Depends(actor),db=Depends(transaction, scope="funct
             SELECT f.student,f.encrypted_samples
             FROM enrollments e JOIN members m ON m.auth_user_id=e.student
             JOIN student_face_templates f ON f.student=e.student
-            WHERE e.class_id=c.id AND m.active AND m.role='student' AND f.expires_at>now()
+            WHERE e.class_id=c.id AND m.active AND m.role='student' AND f.expires_at>now() AND m.department=%s
         ) t ON true
-        WHERE c.id=%s AND c.active AND COALESCE((
+        WHERE c.id=%s AND c.active AND c.faculty IN (SELECT auth_user_id FROM members WHERE department=%s) AND COALESCE((
             SELECT alternate FROM leave_requests WHERE requester=c.faculty
             AND data->>'status'='Approved' AND data->>'start'<=%s AND data->>'end'>=%s
         ),c.faculty)=%s FOR SHARE OF c
-    """,(p.classId,day,day,user["id"])).fetchall()
+    """,(user["department"],p.classId,user["department"],day,day,user["id"])).fetchall()
     check(rows)
     session = rows[0]
     scheduled(session)
@@ -480,7 +489,7 @@ def leave(p: Leave,user=Depends(actor),db=Depends(transaction)):
                   (p.status,p.alternateStatus) in (("Pending","Accepted"),("Returned","Declined")))
     if p.status in ("Approved","Pending"):
         check(db.execute("""SELECT count(*) n FROM members WHERE role='lecturer' AND active
-                         AND auth_user_id IN (%s,%s)""",(p.userId,p.alternateId)).fetchone()["n"]==2)
+                         AND auth_user_id IN (%s,%s) AND department=(SELECT department FROM members WHERE auth_user_id=%s)""",(p.userId,p.alternateId,p.userId)).fetchone()["n"]==2)
         coverage(db,p)
     db.execute("""INSERT INTO leave_requests(id,requester,alternate,data) VALUES (%s,%s,%s,%s)
         ON CONFLICT(id) DO UPDATE SET data=excluded.data""",(p.id,p.userId,p.alternateId,Jsonb(data)))

@@ -8,13 +8,24 @@ export type Member = {
   name: string;
   email: string;
   role: Role;
+  isHod?: boolean;
+  department?: string;
   expiresAt: string;
   serverTime: string;
 };
 export type Access =
+  | {
+      kind: 'profile';
+      name: string;
+      email: string;
+      departments: string[];
+      appointed?: boolean;
+      assignedRole?: string;
+      department?: string;
+    }
   | { kind: 'checking' | 'unavailable' | 'signout-failed' }
   | { kind: 'login'; message?: string }
-  | { kind: 'verify' | 'pending' | 'disabled'; email: string }
+  | { kind: 'verify' | 'pending' | 'disabled'; email: string; department?: string }
   | {
       kind: 'approved';
       member: Member | (Omit<Member, 'role'> & { role: 'handler' });
@@ -82,6 +93,9 @@ async function resolveAccess(): Promise<Access> {
   const start = Date.now();
   const response = await request(session, '/session', {});
   const data = await response.json();
+  if (response.ok && data.state === 'profile') return { ...data, kind: 'profile', email };
+  if (response.ok && data.state === 'pending')
+    return { kind: 'pending', email, department: data.department };
   if (response.status === 403) {
     if (data.detail === 'unverified') return { kind: 'verify', email };
     if (data.detail === 'pending' || data.detail === 'disabled')

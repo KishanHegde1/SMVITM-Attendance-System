@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { collegeRequest } from './auth';
 import { duties, type Store } from './domain';
 import { useCampus } from './context';
@@ -52,12 +52,20 @@ export function useAcademic(toast: (message: string) => void) {
 
 export function ClassEditor() {
   const { store, commit, toast } = useCampus();
+  const [faculty, setFaculty] = useState('');
+  const department = store.users.find((u) => u.id === faculty)?.department;
   const options = (role: string) =>
     store.users
-      .filter((u) => u.active && u.role === role)
+      .filter(
+        (u) =>
+          u.active &&
+          u.role === role &&
+          u.department &&
+          (role === 'lecturer' || u.department === department),
+      )
       .map((u) => (
         <option key={u.id} value={u.id}>
-          {u.name} {u.code || u.email}
+          {u.department} / {u.name} {u.code || u.email}
         </option>
       ));
   return (
@@ -77,6 +85,7 @@ export function ClassEditor() {
             })
           ) {
             form.reset();
+            setFaculty('');
             toast('Class scheduled.');
           }
         }}
@@ -102,13 +111,19 @@ export function ClassEditor() {
         </label>
         <label className="form-field">
           Lecturer
-          <select name="facultyId" required>
+          <select
+            name="facultyId"
+            required
+            value={faculty}
+            onChange={(e) => setFaculty(e.target.value)}
+          >
+            <option value="">Select lecturer</option>
             {options('lecturer')}
           </select>
         </label>
         <label className="form-field">
           Students (Ctrl to select multiple)
-          <select name="students" multiple required style={{ height: 130 }}>
+          <select key={faculty} name="students" multiple required style={{ height: 130 }}>
             {options('student')}
           </select>
         </label>

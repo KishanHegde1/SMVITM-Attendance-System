@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CameraSession, cameraError } from './camera';
+import { CameraSession, cameraError, cameraSupport, playPreview } from './camera';
 import {
   descriptorDistance,
   matchTemplate,
@@ -91,5 +91,46 @@ describe('Camera lifecycle', () => {
     expect(cameraError(new DOMException('', 'NotAllowedError'))).toMatch(/permission was blocked/);
     expect(cameraError(new DOMException('', 'NotFoundError'))).toMatch(/No camera found/);
     expect(cameraError(new DOMException('', 'NotReadableError'))).toMatch(/busy/);
+  });
+});
+
+describe('Student mobile enrollment', () => {
+  it('explains insecure and unsupported browser contexts', () => {
+    expect(cameraSupport(false, false)).toContain('HTTPS');
+    expect(cameraSupport(true, false)).toContain('Safari');
+    expect(cameraSupport(true, true)).toBe('');
+  });
+  it('retries unsupported video settings without asking for audio', async () => {
+    const stream = { getTracks: () => [] } as unknown as MediaStream;
+    const get = vi
+      .fn()
+      .mockRejectedValueOnce(new DOMException('', 'OverconstrainedError'))
+      .mockResolvedValue(stream);
+    expect(await new CameraSession().open(get)).toBe(stream);
+    expect(get).toHaveBeenLastCalledWith({ audio: false, video: true });
+  });
+  it('does not retry denied permissions', async () => {
+    const get = vi.fn().mockRejectedValue(new DOMException('', 'NotAllowedError'));
+    await expect(new CameraSession().open(get)).rejects.toMatchObject({ name: 'NotAllowedError' });
+    expect(get).toHaveBeenCalledOnce();
+  });
+  it('waits for a portrait frame before enabling capture', async () => {
+    vi.useFakeTimers();
+    try {
+      const video = { play: async () => {}, readyState: 0, videoWidth: 0, videoHeight: 0 };
+      const done = vi.fn();
+      const playing = playPreview(video as unknown as HTMLVideoElement, {} as MediaStream).then(
+        done,
+      );
+      await vi.advanceTimersByTimeAsync(200);
+      expect(done).not.toHaveBeenCalled();
+      Object.assign(video, { readyState: 3, videoWidth: 720, videoHeight: 1280 });
+      await vi.advanceTimersByTimeAsync(100);
+      await playing;
+      expect(video).toMatchObject({ muted: true, playsInline: true });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

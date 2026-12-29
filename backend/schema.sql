@@ -103,3 +103,27 @@ CREATE TABLE IF NOT EXISTS smvitm.academic_audit (
 REVOKE ALL ON smvitm.profiles, smvitm.classes, smvitm.enrollments,
     smvitm.student_face_templates, smvitm.student_attendance, smvitm.leave_requests,
     smvitm.notifications, smvitm.academic_audit FROM PUBLIC;
+
+-- Department access and onboarding
+DO $migration$
+BEGIN
+IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='smvitm'
+    AND table_name='members' AND column_name='department') THEN
+ALTER TABLE smvitm.members ADD COLUMN department text;
+
+-- Preserve previously registered members with a saved department and identifier.
+UPDATE smvitm.members m SET department=upper(trim(p.data->>'department'))
+FROM smvitm.profiles p WHERE m.auth_user_id=p.member AND m.department IS NULL
+AND m.role IN ('lecturer','student') AND trim(p.data->>'department')<>''
+AND trim(p.data->>'code')<>'';
+END IF;
+END $migration$;
+ALTER TABLE smvitm.access_requests ADD COLUMN IF NOT EXISTS application jsonb;
+CREATE TABLE IF NOT EXISTS smvitm.departments (
+    name text PRIMARY KEY CHECK(name=upper(trim(name)) AND name<>''),
+    hod uuid UNIQUE REFERENCES smvitm.members(auth_user_id) ON DELETE SET NULL
+);
+REVOKE ALL ON smvitm.departments FROM PUBLIC;
+INSERT INTO smvitm.departments(name)
+SELECT DISTINCT department FROM smvitm.members WHERE department IS NOT NULL
+ON CONFLICT DO NOTHING;

@@ -87,8 +87,8 @@ export default function AccessRequests({ onChange }: { onChange: () => void }) {
   return (
     <Panel
       className="approval-panel"
-      title="College access requests"
-      subtitle="Verify each email against college records. Approval carries over to future sign-ins."
+      title="Database handler requests"
+      subtitle="Review additions and removals. Department heads review first-time login profiles."
       action={
         <button
           className="button secondary compact"
