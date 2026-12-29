@@ -410,9 +410,9 @@ export default function Login({
           )}
           {access.kind === 'pending' && (
             <p className="access-form-intro" role="status">
-              Your request for <b>{access.email}</b> is with the {access.department} department
-              head. This page will open your dashboard automatically once approved. You only need
-              approval once.
+              Your profile for <b>{access.email}</b> is saved. Only the HOD assigned to{' '}
+              {access.department} can approve it. Your dashboard will open automatically after
+              approval.
             </p>
           )}
           {access.kind === 'disabled' && (

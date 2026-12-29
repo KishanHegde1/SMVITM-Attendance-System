@@ -133,9 +133,7 @@ def onboarding(db, member):
         WHERE auth_user_id=%s AND email=lower(%s)""",(uid,member["email"])).fetchone()
     if row and row[0]:
         return {"state":"pending","department":row[0]["department"]}
-    options = db.execute("""SELECT d.name FROM smvitm.departments d JOIN smvitm.members h
-        ON h.auth_user_id=d.hod WHERE h.active AND h.role='lecturer' AND h.department=d.name
-        ORDER BY d.name""").fetchall()
+    options = db.execute("SELECT name FROM smvitm.departments ORDER BY name").fetchall()
     return {"state":"profile","departments":[r[0] for r in options],"name":member["name"],
             "appointed":member.get("isHod",False),"assignedRole":member["role"],"department":member.get("department")}
 
@@ -156,10 +154,10 @@ def apply(data: Application, member=Depends(current_session)):
     profile = data.model_dump()
     profile["code"] = data.code.upper()
     with academic.transaction_context() as db:
-        head = db.execute("""SELECT d.hod FROM departments d JOIN members h ON h.auth_user_id=d.hod
-            WHERE d.name=%s AND h.department=d.name AND h.active AND h.role='lecturer'
-            FOR SHARE OF d,h""",(data.department,)).fetchone()
-        academic.check(head,"no_hod",409)
+        # Requests belong to a department even before a head is appointed.
+        head = db.execute("SELECT hod FROM departments WHERE name=%s FOR SHARE",
+                          (data.department,)).fetchone()
+        academic.check(head,"unknown_department",422)
         current = db.execute("SELECT role,department,active FROM members WHERE auth_user_id=%s FOR UPDATE",(uid,)).fetchone()
         if current:
             academic.check(current["active"] and current["role"]==data.role and
@@ -169,7 +167,7 @@ def apply(data: Application, member=Depends(current_session)):
         if not current:
             invite=db.execute("SELECT role FROM invitations WHERE email=lower(%s)",(member["email"],)).fetchone()
             academic.check(not invite,"invitation_changed",409)
-        if str(head["hod"])==uid:
+        if str(head["hod"])==uid and current and current["role"]=="lecturer" and current["department"]==data.department:
             # A principal-appointed HOD completes their own profile without self-approval.
             db.execute("""INSERT INTO profiles VALUES (%s,%s) ON CONFLICT(member)
                 DO UPDATE SET data=excluded.data""",(uid,academic.Jsonb(data.model_copy(update={"code":profile["code"]}).model_dump(exclude={"role"}))))

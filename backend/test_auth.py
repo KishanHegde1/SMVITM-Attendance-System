@@ -78,6 +78,23 @@ class AccessTest(unittest.TestCase):
         with patch.object(main.academic,"connect",main.connect):
             self.assertEqual(self.api.get("/api/hod/requests",headers=self.headers).status_code,403)
 
+    def test_department_without_hod_accepts_profiles(self):
+        member=dict(id=str(self.uid),role=None,email="user@example.test",name="Test")
+        self.db.execute.return_value.fetchone.return_value=None
+        self.db.execute.return_value.fetchall.return_value=[("AI & DS",),("CIVIL",)]
+        self.assertEqual(main.onboarding(self.db,member)["departments"],["AI & DS","CIVIL"])
+        with patch.object(main.academic,"transaction_context") as ctx:
+            db=ctx.return_value.__enter__.return_value
+            for sem in "12345678":
+                db.execute.return_value.fetchone.side_effect=[{"hod":None},None,None,None]
+                data=main.Application(role="student",name="Test",code="ST01",semester=sem,
+                                      department="CIVIL",section="A",phone="",designation="")
+                main.apply(data,member)
+                self.assertIn("INSERT INTO access_requests",db.execute.call_args.args[0])
+            for sem in ("0","9",""):
+                with self.assertRaises(main.HTTPException):
+                    main.apply(data.model_copy(update={"semester":sem}),member)
+
     def test_disabled(self):
         self.identity("student", False)
         self.assertEqual(self.start().json()["detail"], "disabled")

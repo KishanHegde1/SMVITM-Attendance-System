@@ -29,6 +29,14 @@ export default defineConfig(({ mode }) => {
   }
   return {
     plugins: [react()],
+    build: {
+      rollupOptions: {
+        output: {
+          // Cache the React runtime independently of application changes.
+          manualChunks: { react: ['react', 'react-dom/client'] },
+        },
+      },
+    },
     preview: { proxy: { '/api': 'http://127.0.0.1:8000' } },
     server: {
       proxy: { '/api': 'http://127.0.0.1:8000' },

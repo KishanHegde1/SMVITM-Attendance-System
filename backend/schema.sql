@@ -127,3 +127,7 @@ REVOKE ALL ON smvitm.departments FROM PUBLIC;
 INSERT INTO smvitm.departments(name)
 SELECT DISTINCT department FROM smvitm.members WHERE department IS NOT NULL
 ON CONFLICT DO NOTHING;
+
+INSERT INTO smvitm.departments(name) VALUES
+    ('AI & DS'), ('AI & ML'), ('COMPUTER SCIENCE'), ('EC'), ('MECHANICAL'), ('CIVIL')
+ON CONFLICT (name) DO NOTHING;

@@ -3,6 +3,12 @@ import { collegeRequest, type Access } from './auth';
 import { InstitutionLogo } from './components';
 import './departments.css';
 
+const departmentLabels: Record<string, string> = {
+  'COMPUTER SCIENCE': 'Computer Science',
+  EC: 'Electronics and Communication (EC)',
+  MECHANICAL: 'Mechanical',
+  CIVIL: 'Civil',
+};
 type Setup = Extract<Access, { kind: 'profile' }>;
 export function SetupProfile({
   info,
@@ -88,7 +94,9 @@ export function SetupProfile({
                 Select department
               </option>
               {info.departments.map((x) => (
-                <option key={x}>{x}</option>
+                <option key={x} value={x}>
+                  {departmentLabels[x] ?? x}
+                </option>
               ))}
             </select>
           </label>
@@ -105,7 +113,9 @@ export function SetupProfile({
                     Select semester
                   </option>
                   {Array.from({ length: 8 }, (_, i) => (
-                    <option key={i}>{i + 1}</option>
+                    <option key={i} value={i + 1}>
+                      Semester {i + 1}
+                    </option>
                   ))}
                 </select>
               </label>
@@ -127,7 +137,7 @@ export function SetupProfile({
           <div className="dept-wide">
             {!info.departments.length && (
               <p role="status">
-                No HOD has been assigned yet. Contact the principal, then refresh this page.
+                No departments are available. Refresh the page or contact the principal.
               </p>
             )}
             {error && <p role="alert">{error}</p>}
@@ -188,8 +198,7 @@ export function Departments() {
     <section className="dept-panel">
       <h2>Department heads</h2>
       <p>
-        Enter a department code such as DS or ML. Choose an existing lecturer to review new profiles
-        for that department.
+        Select a department. Choose an existing lecturer to review new profiles for that department.
       </p>
       <form
         className="dept-grid"
@@ -200,23 +209,22 @@ export function Departments() {
       >
         <label>
           Department
-          <input
-            list="dept-list"
-            placeholder="DS"
+          <select
             required
-            maxLength={100}
             value={dept}
             onChange={(e) => {
-              setDept(e.target.value.toUpperCase());
+              setDept(e.target.value);
               setPerson('');
             }}
-          />
+          >
+            <option value="">Choose department</option>
+            {data.departments.map((d) => (
+              <option key={d.name} value={d.name}>
+                {departmentLabels[d.name] ?? d.name}
+              </option>
+            ))}
+          </select>
         </label>
-        <datalist id="dept-list">
-          {data.departments.map((d) => (
-            <option key={d.name} value={d.name} />
-          ))}
-        </datalist>
         <label>
           Lecturer
           <select value={person} required onChange={(e) => setPerson(e.target.value)}>
